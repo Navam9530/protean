@@ -66,6 +66,51 @@ def check_agent(folder: Path, agent: Agent) -> dict[str, list[str]]:
     }
 
 
+def check_hooks(folder: Path, family: Family) -> list[str]:
+    """Missing action folders ("actions/fmt/"), one per listed action. Nothing inside is checked."""
+    return [
+        f"actions/{action}/"
+        for action in dict.fromkeys(h.action for h in family.hooks)
+        if not (folder / "actions" / action).is_dir()
+    ]
+
+
+def missing(folder: Path, family: Family) -> list[str]:
+    """Every file or folder family.json needs and the folder lacks, for agents and hooks."""
+    return [
+        path
+        for agent in walk_agents(family.agents)
+        for paths in check_agent(folder, agent).values()
+        for path in paths
+    ] + check_hooks(folder, family)
+
+
+def shared_actions(hooks: Iterable[tuple[str, str]]) -> list[str]:
+    """Advice for an action folder that runs for more than one event, from (event, action) pairs.
+    Only a warning: the family is still valid."""
+    events: dict[str, list[str]] = {}
+    for event, action in hooks:
+        events.setdefault(action, []).append(event)
+    return [
+        f"Action “{action}” runs for {len(names)} events ({', '.join(names)}). "
+        "Keep one event’s logic in each action folder: split it into separate folders."
+        for action, names in events.items()
+        if len(names) > 1
+    ]
+
+
+def ignored_actions(folder: Path, family: Family) -> list[str]:
+    """Warnings for action folders that no hook runs. They are left out when saving."""
+    if not (folder / "actions").is_dir():
+        return []
+    listed = {h.action for h in family.hooks}
+    return [
+        f"Ignored, not listed in family.json: actions/{d.name}/"
+        for d in sorted((folder / "actions").iterdir())
+        if d.name not in listed
+    ]
+
+
 def read_prompts(folder: Path, family: Family) -> dict[str, str]:
     """Each agent's prompt text by agent id. Call after check_agent found no missing prompt."""
     return {

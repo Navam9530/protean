@@ -6,7 +6,7 @@ import AgentNode from "./AgentNode";
 
 const nodeTypes = { agent: AgentNode };
 
-function Inner() {
+function Inner({ children }: { children?: React.ReactNode }) {
   const root = useStore((s) => s.draft!.agents);
   const select = useStore((s) => s.select);
   const reparent = useStore((s) => s.reparent);
@@ -62,14 +62,16 @@ function Inner() {
         <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#262626" />
         <Controls showInteractive={false} position="bottom-left" />
       </ReactFlow>
+      {children}
     </div>
   );
 }
 
-export default function FamilyCanvas() {
+/** `children` float over the canvas (family-level controls). */
+export default function FamilyCanvas({ children }: { children?: React.ReactNode }) {
   return (
     <ReactFlowProvider>
-      <Inner />
+      <Inner>{children}</Inner>
     </ReactFlowProvider>
   );
 }

@@ -7,8 +7,8 @@ import RevealButton from "../components/RevealButton";
 import KeyValueEditor from "./KeyValueEditor";
 import TagInput from "./TagInput";
 
-function McpCard({ draft, agentId, mcp, onChange, onRemove }: { draft: string; agentId: string; mcp: McpEntry; onChange: (m: McpEntry) => void; onRemove: () => void }) {
-  const [open, setOpen] = useState(true);
+function McpCard({ draft, agentId, mcp, startOpen, onChange, onRemove }: { draft: string; agentId: string; mcp: McpEntry; startOpen: boolean; onChange: (m: McpEntry) => void; onRemove: () => void }) {
+  const [open, setOpen] = useState(startOpen);
   const [uploaded, setUploaded] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -130,13 +130,14 @@ function McpCard({ draft, agentId, mcp, onChange, onRemove }: { draft: string; a
 }
 
 export default function McpEditor({ draft, agentId, value, onChange }: { draft: string; agentId: string; value: McpEntry[]; onChange: (v: McpEntry[]) => void }) {
+  const [added, setAdded] = useState<number | null>(null); // a server just added opens so it can be set up; the rest start collapsed
   return (
     <>
       {value.length === 0 && <p className="hint" style={{ marginTop: 0 }}>No MCP servers yet. Tool lists are never stored; Protean asks the server each time.</p>}
       {value.map((m, i) => (
-        <McpCard key={i} draft={draft} agentId={agentId} mcp={m} onChange={(n) => onChange(value.map((x, j) => (j === i ? n : x)))} onRemove={() => onChange(value.filter((_, j) => j !== i))} />
+        <McpCard key={i} draft={draft} agentId={agentId} mcp={m} startOpen={i === added} onChange={(n) => onChange(value.map((x, j) => (j === i ? n : x)))} onRemove={() => onChange(value.filter((_, j) => j !== i))} />
       ))}
-      <button className="btn" onClick={() => onChange([...value, { id: `mcp-${value.length + 1}`, managedBy: "external", url: "", clientHeaders: [] }])}>
+      <button className="btn" onClick={() => { setAdded(value.length); onChange([...value, { id: `mcp-${value.length + 1}`, managedBy: "external", url: "", clientHeaders: [] }]); }}>
         <Plus size={14} /> Add MCP server
       </button>
     </>

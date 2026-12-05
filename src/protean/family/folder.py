@@ -4,6 +4,7 @@
     prompts/<agent-id>.md
     skills/<agent-id>/<skill-id>/...
     mcps/<agent-id>/<mcp-id>/...        (harness-managed MCP servers only)
+    actions/<action>/...                (what family.json's hooks run; any files)
     LICENSE*, README*                   (kept as they are)
 
 Names are <owner>_<repo>. Only names made of these parts ever reach the file system.
@@ -35,9 +36,10 @@ def read_prompts(folder: Path) -> dict[str, str]:
 
 
 def family_json(family: Family) -> str:
-    return json.dumps(
-        family.model_dump(by_alias=True, exclude_none=True, mode="json"), indent=2
-    )
+    data = family.model_dump(by_alias=True, exclude_none=True, mode="json")
+    if not data["hooks"]:
+        del data["hooks"]  # a family without hooks stays as it was before hooks existed
+    return json.dumps(data, indent=2)
 
 
 def copy_family(src: Path, dst: Path, family: Family) -> None:
@@ -61,6 +63,11 @@ def copy_family(src: Path, dst: Path, family: Family) -> None:
             item_dir = src / kind / agent.id / item
             if item_dir.is_dir():
                 shutil.copytree(item_dir, dst / kind / agent.id / item, symlinks=True)
+    for action in dict.fromkeys(hook.action for hook in family.hooks):
+        if (src / "actions" / action).is_dir():
+            shutil.copytree(
+                src / "actions" / action, dst / "actions" / action, symlinks=True
+            )
     for entry in src.iterdir():
         if entry.is_file() and entry.name.upper().startswith(EXTRA_FILES):
             shutil.copy2(entry, dst / entry.name)

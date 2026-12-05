@@ -21,7 +21,7 @@ from protean.family.folder import (
     family_json,
     replace_folder,
 )
-from protean.family.schemas import read_family, walk_agents
+from protean.family.schemas import read_family
 from protean.family.validation import integrity, workspace
 from protean.family.validation.stream import Checked, validate
 
@@ -45,12 +45,7 @@ def _promote(name: str, kind: version.Bump) -> dict:
     """
     draft, saved = config.DRAFTS_DIR / name, config.FAMILIES_DIR / name
     family = read_family(draft)
-    missing = [
-        path
-        for agent in walk_agents(family.agents)
-        for paths in integrity.check_agent(draft, agent).values()
-        for path in paths
-    ]
+    missing = integrity.missing(draft, family)
     if missing:
         raise AppError(
             422,
@@ -111,7 +106,7 @@ async def save(name: str, kind: version.Bump) -> AsyncGenerator[Event]:
                 INVALID_FAMILY,
                 "These values are not set: "
                 + "; ".join(lacking)
-                + ". Set them on the agent’s MCPs or Skills tab, or remove the names you don’t need.",
+                + ". Set them on the agent’s MCPs or Skills tab or in the family’s Hooks, or remove the names you don’t need.",
             )
         yield "stage", {"id": stage, "state": "done"}
 

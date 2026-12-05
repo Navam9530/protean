@@ -13,7 +13,7 @@ from protean.core.errors import (
     AppError,
 )
 from protean.family.folder import EXTRA_FILES
-from protean.family.schemas import Family, read_family, walk_agents
+from protean.family.schemas import Family, read_family
 from protean.family.validation import integrity
 from protean.identity import profile, tokens
 
@@ -44,12 +44,7 @@ def check(name: str, folder: Path) -> Family:
         )
     owned(name)
     family = read_family(folder)
-    missing = [
-        path
-        for agent in walk_agents(family.agents)
-        for paths in integrity.check_agent(folder, agent).values()
-        for path in paths
-    ]
+    missing = integrity.missing(folder, family)
     if missing:
         raise AppError(
             422,

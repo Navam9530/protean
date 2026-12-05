@@ -1,4 +1,4 @@
-"""The schema and agents checks of a family folder, as a stream of events.
+"""The schema, agents and hooks checks of a family folder, as a stream of events.
 
 Shared by importing (a downloaded or uploaded folder) and saving (a draft), so both show the
 same stages, per-agent progress and warnings. Fails with an AppError after reporting everything.
@@ -23,7 +23,7 @@ class Checked:
 
 
 async def validate(folder: Path, checked: Checked) -> AsyncGenerator[Event]:
-    """Stages `schema` and `agents`."""
+    """Stages `schema`, `agents` and `hooks`."""
     stage = "schema"
     yield "stage", {"id": stage, "state": "running"}
     family = read_family(folder)
@@ -74,4 +74,31 @@ async def validate(folder: Path, checked: Checked) -> AsyncGenerator[Event]:
     end = {"id": stage, "state": "warning" if ignored else "done"}
     if ignored:
         end["note"] = f"{len(ignored)} warnings"
+    yield "stage", end
+
+    stage = "hooks"
+    yield "stage", {"id": stage, "state": "running"}
+    absent = integrity.check_hooks(folder, family)
+    for action in dict.fromkeys(h.action for h in family.hooks):
+        problem = f"actions/{action}/" in absent
+        result = {"id": action, "state": "error" if problem else "ok"}
+        if problem:
+            result["message"] = f"Missing: actions/{action}/"
+        yield "action", result
+    if absent:
+        raise AppError(
+            422,
+            INVALID_FAMILY,
+            f"Files that family.json needs are missing: {', '.join(absent[:8])}",
+        )
+    advice = [
+        *integrity.shared_actions((h.event, h.action) for h in family.hooks),
+        *integrity.ignored_actions(folder, family),
+    ]
+    for message in advice:
+        yield "warning", {"message": message}
+    warnings += advice
+    end = {"id": stage, "state": "warning" if advice else "done"}
+    if advice:
+        end["note"] = f"{len(advice)} warnings"
     yield "stage", end

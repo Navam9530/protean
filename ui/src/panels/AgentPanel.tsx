@@ -9,13 +9,15 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import McpEditor from "./McpEditor";
 import SkillRow from "./SkillRow";
 
-type Tab = "general" | "prompt" | "mcps" | "skills";
+type Tab = "general" | "prompt" | "tools" | "skills";
+type ToolsTab = "mcps" | "sub-agents";
 
 export default function AgentPanel() {
   const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft } = useStore();
   const [skillError, setSkillError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [tab, setTab] = useState<Tab>("general");
+  const [toolsTab, setToolsTab] = useState<ToolsTab>("mcps");
   const agent = draft && selectedId ? findAgent(draft.agents, selectedId) : null;
   const [idText, setIdText] = useState(agent?.id ?? "");
   const [idErr, setIdErr] = useState(false);
@@ -47,7 +49,7 @@ export default function AgentPanel() {
   const tabs: [Tab, string, React.ReactNode, number?][] = [
     ["general", "General", null],
     ["prompt", "Prompt", null],
-    ["mcps", "MCPs", null, agent.mcps.length],
+    ["tools", "Tools", null, agent.mcps.length + agent["sub-agents"].length],
     ["skills", "Skills", null, agent.skills.length],
   ];
 
@@ -112,15 +114,6 @@ export default function AgentPanel() {
                 </select>
               </div>
             </div>
-            <div className="field">
-              <label>Sub-agents</label>
-              {agent["sub-agents"].length === 0 && <span className="hint">None. Use the + button on the canvas to add one.</span>}
-              {agent["sub-agents"].map((c) => (
-                <button key={c.id} className="child-link" onClick={() => select(c.id)}>
-                  {c.name || c.id}
-                </button>
-              ))}
-            </div>
           </>
         )}
 
@@ -132,7 +125,25 @@ export default function AgentPanel() {
           </div>
         )}
 
-        {tab === "mcps" && <McpEditor draft={draft.name} agentId={agent.id} value={agent.mcps} onChange={(mcps) => set({ mcps })} />}
+        {tab === "tools" && (
+          <>
+            <div className="seg" style={{ marginBottom: 14 }}>
+              <button className={toolsTab === "mcps" ? "on" : ""} onClick={() => setToolsTab("mcps")}>MCPs{agent.mcps.length > 0 && ` (${agent.mcps.length})`}</button>
+              <button className={toolsTab === "sub-agents" ? "on" : ""} onClick={() => setToolsTab("sub-agents")}>Sub-Agents{agent["sub-agents"].length > 0 && ` (${agent["sub-agents"].length})`}</button>
+            </div>
+            {toolsTab === "mcps" && <McpEditor draft={draft.name} agentId={agent.id} value={agent.mcps} onChange={(mcps) => set({ mcps })} />}
+            {toolsTab === "sub-agents" && (
+              <div className="field">
+                {agent["sub-agents"].length === 0 && <span className="hint">None. Use the + button on the canvas to add one.</span>}
+                {agent["sub-agents"].map((c) => (
+                  <button key={c.id} className="child-link" onClick={() => select(c.id)}>
+                    {c.name || c.id}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
 
         {tab === "skills" && (
           <>

@@ -81,6 +81,19 @@ async def upload_item(
     return Uploaded(files=uploads.put(name, agent_id, kind, item_id, named))
 
 
+@router.put("/{name}/actions/{action}", response_model=Uploaded)
+async def upload_action(
+    name: Name, action: ItemId, files: list[UploadFile]
+) -> Uploaded:
+    """Upload a hook action folder (what a hook in family.json runs), replacing an earlier one.
+
+    Multipart like the skill upload; any files, nothing inside is checked. Only writes files:
+    the UI lists the hook in family.json through autosave.
+    """
+    named = [(f.filename or "", f.file) for f in files]
+    return Uploaded(files=uploads.put_action(name, action, named))
+
+
 @router.post("/{name}/merge/preview", response_model=MergePreview)
 async def preview_merge(name: Name, target: MergeTarget) -> MergePreview:
     """What adding an import under `parentId` would do, and what clashes. Changes nothing.
@@ -104,7 +117,7 @@ async def save_draft_as_family(
 ) -> StreamingResponse:
     """Check the draft completely and turn it into a saved family, streaming the progress.
 
-    Events: stage (schema, agents, workspace, promote), tree, agent, check, warning, then one
+    Events: stage (schema, agents, hooks, keys, workspace, promote), tree, agent, check, warning, then one
     `done` ({name, version, bumped, changed}) or one `error`. The draft is deleted on success and
     left as it is on failure. `bump` (patch, minor or major) applies only when a saved family of
     this name exists and the draft changed it; the first save keeps the draft's version.

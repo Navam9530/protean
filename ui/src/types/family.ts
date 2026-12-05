@@ -19,6 +19,14 @@ export interface Skill {
   envValues?: Record<string, string>; // UI only: the values are kept in the keys folder, never in family.json
 }
 
+/** Family level: when `event` happens, run the folder actions/<action>/. */
+export interface Hook {
+  event: string;
+  action: string; // the folder name
+  env?: string[]; // names of the environment variables the action needs
+  envValues?: Record<string, string>; // UI only: the values are kept in the keys folder, never in family.json
+}
+
 export interface ModelRef {
   provider: string;
   name: string;
@@ -45,4 +53,5 @@ export interface Family {
   name: string;
   familyVersion: string; // read-only here: the backend raises it when a saved family is saved again
   agents: Agent;
+  hooks: Hook[]; // run in the order listed, for each event
 }

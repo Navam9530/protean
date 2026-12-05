@@ -17,6 +17,7 @@ const LABELS: Record<string, string> = {
   extract: "Unpacking files",
   schema: "Checking family.json",
   agents: "Checking agents",
+  hooks: "Checking hooks",
   keys: "Checking values",
   workspace: "Checking disk space",
   promote: "Saving the family",
@@ -55,6 +56,7 @@ export function useRun() {
         const state = data.state === "warning" ? "warning" : data.state;
         return { ...r, agents: { ...r.agents, [data.id]: state }, log: data.message ? log(`${data.id}: ${data.message}`, "err") : r.log };
       }
+      if (event === "action") return data.message ? { ...r, log: log(`${data.id}: ${data.message}`, "err") } : r;
       return r;
     });
   };

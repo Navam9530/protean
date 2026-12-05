@@ -9,18 +9,24 @@ from protean.family.folder import Kind
 
 
 class RevealRequest(BaseModel):
-    """A family or draft folder, or (with all three of kind, agentId, itemId) one skill or MCP's."""
+    """A family or draft folder, or one skill or MCP's (kind, agentId, itemId), or one hook
+    action's (kind "actions", itemId)."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     scope: Literal["family", "draft"]
     name: Name
-    kind: Kind | None = None
+    kind: Kind | Literal["actions"] | None = None
     agent_id: str | None = Field(None, alias="agentId", pattern=ID_PATTERN)
     item_id: str | None = Field(None, alias="itemId", pattern=ID_PATTERN)
 
     @model_validator(mode="after")
     def _all_or_none(self) -> RevealRequest:
-        if len({self.kind is None, self.agent_id is None, self.item_id is None}) != 1:
-            raise ValueError("kind, agentId and itemId go together")
+        if self.kind is None:
+            if self.agent_id is not None or self.item_id is not None:
+                raise ValueError("agentId and itemId need a kind")
+        elif self.item_id is None:
+            raise ValueError("kind needs an itemId")
+        elif (self.kind == "actions") != (self.agent_id is None):
+            raise ValueError("an action has no agentId; skills and MCPs need one")
         return self

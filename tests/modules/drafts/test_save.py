@@ -72,7 +72,14 @@ def stages(events) -> list[str]:
 def test_the_first_save_promotes_the_draft_and_keeps_its_version(client, home) -> None:
     draft_from_import(client, home)
     events = save(client)
-    assert stages(events) == ["schema", "agents", "keys", "workspace", "promote"]
+    assert stages(events) == [
+        "schema",
+        "agents",
+        "hooks",
+        "keys",
+        "workspace",
+        "promote",
+    ]
     assert done(events) == {
         "name": NAME,
         "familyVersion": "0.1.0",

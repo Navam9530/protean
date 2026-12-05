@@ -28,6 +28,7 @@ from protean.core.patterns import (
     HEADER_NAME_PATTERN,
     ID_PATTERN,
 )
+from protean.family.hook_events import EVENT_NAMES
 
 ENV_RULE = "environment variable names use letters, digits and _, and do not start with a digit"
 
@@ -128,6 +129,35 @@ class Skill(_Strict):
         return _names(v, ENV_NAME_PATTERN, ENV_RULE)
 
 
+class Hook(_Strict):
+    """A family-level hook: when `event` happens, run the action in actions/<action>/. `env` is
+    the names of the environment variables the action needs (the values are kept in the keys
+    folder, never here)."""
+
+    event: str
+    action: str
+    env: list[str] | None = None
+
+    @field_validator("event")
+    @classmethod
+    def _event(cls, v: str) -> str:
+        if v not in EVENT_NAMES:
+            raise ValueError(
+                f"unknown event “{v}”; use one of {', '.join(EVENT_NAMES)}"
+            )
+        return v
+
+    @field_validator("action")
+    @classmethod
+    def _action(cls, v: str) -> str:
+        return check_id(v)
+
+    @field_validator("env")
+    @classmethod
+    def _env(cls, v: list[str] | None) -> list[str] | None:
+        return _names(v, ENV_NAME_PATTERN, ENV_RULE)
+
+
 class Agent(_Strict):
     id: str
     name: str
@@ -179,6 +209,14 @@ class Family(_Strict):
         alias="familyVersion"
     )  # separates chats; see family/version.py
     agents: Agent
+    hooks: list[Hook] = []  # run in the order listed, for each event
+
+    @field_validator("hooks")
+    @classmethod
+    def _hooks(cls, v: list[Hook]) -> list[Hook]:
+        if len({(h.event, h.action) for h in v}) != len(v):
+            raise ValueError("lists the same event and action twice")
+        return v
 
     @field_validator("schema_version")
     @classmethod

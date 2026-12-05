@@ -111,6 +111,8 @@ def test_import_streams_stages_then_agents_then_done(client) -> None:
         ("schema", "done"),
         ("agents", "running"),
         ("agents", "done"),
+        ("hooks", "running"),
+        ("hooks", "done"),
     ]
     names = [e for e, _ in events]
     assert names.index("tree") < names.index("agent")  # the tree arrives first
@@ -164,7 +166,8 @@ def test_every_failing_agent_is_reported_before_the_error(client) -> None:
 def test_warnings_are_streamed_and_end_the_agents_stage_with_a_warning(client) -> None:
     events = do_import(client, good_files(**{"prompts/ghost.md": "x"}))
     assert [e for e, _ in events].count("warning") == 1
-    assert [d for e, d in events if e == "stage"][-1]["state"] == "warning"
+    stages = {d["id"]: d["state"] for e, d in events if e == "stage"}
+    assert stages["agents"] == "warning"
 
 
 def test_a_client_that_goes_away_leaves_no_folder(client, home) -> None:

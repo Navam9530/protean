@@ -1,5 +1,5 @@
-"""Skills and MCP servers uploaded into a draft: one folder per item, at
-drafts/<name>/<skills|mcps>/<agent-id>/<item-id>/.
+"""Skills, MCP servers and hook actions uploaded into a draft: one folder per item, at
+drafts/<name>/<skills|mcps>/<agent-id>/<item-id>/ and drafts/<name>/actions/<action>/.
 
 Protean does not help write them; the user uploads a finished folder. An upload only writes
 files. Listing the item in family.json is the UI's autosave, so a folder can exist for an item
@@ -52,8 +52,21 @@ def put(
     files: list[tuple[str, BinaryIO]],
 ) -> int:
     """Store the uploaded folder as the item, replacing any earlier one. Returns the file count."""
+    return _store(name, f"{kind}/{agent_id}/{item_id}", files, kind == "skills")
+
+
+def put_action(name: str, action: str, files: list[tuple[str, BinaryIO]]) -> int:
+    """Store the uploaded folder as a hook action, replacing any earlier one. Nothing inside is
+    checked. Returns the file count."""
+    return _store(name, f"actions/{action}", files, False)
+
+
+def _store(
+    name: str, relative: str, files: list[tuple[str, BinaryIO]], needs_skill_md: bool
+) -> int:
     folder = _draft(name)
-    dest = folder / kind / agent_id / item_id
+    dest = folder / relative
+    item_id = dest.name
     # The limits cover what the family keeps, except what is replaced. Removed items are not
     # listed any more: they stay on disk (so an undo can bring them back) and do not count.
     documents = [folder / "family.json", *(folder / "prompts").glob("*.md")]
@@ -72,7 +85,7 @@ def put(
         count = archive.store_files(tmp, files, already) if files else 0
         if count == 0:
             raise AppError(422, INVALID_DRAFT, "The folder has no files.")
-        if kind == "skills" and not (tmp / "SKILL.md").is_file():
+        if needs_skill_md and not (tmp / "SKILL.md").is_file():
             raise AppError(
                 422, INVALID_DRAFT, "A skill folder needs a SKILL.md at its top."
             )

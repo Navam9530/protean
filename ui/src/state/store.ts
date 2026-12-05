@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { ApiError } from "../api";
 import * as backend from "../backend";
 import type { DraftOut, DraftSummary, FamilySummary } from "../backend";
-import type { Agent, Family } from "../types/family";
+import type { Agent, Family, Hook } from "../types/family";
 import { findAgent, inSubtree, layout, uniqueId, newAgent, walk } from "./tree";
 
 const AUTOSAVE_MS = 1500;
@@ -50,6 +50,7 @@ interface State {
   select: (id: string | null) => void;
   addChild: (parentId: string) => void;
   updateAgent: (id: string, p: Partial<Agent>) => void;
+  updateHooks: (hooks: Hook[]) => void;
   renameAgentId: (id: string, newId: string) => boolean;
   deleteAgent: (id: string) => void;
   canReparent: (childId: string, parentId: string) => boolean;
@@ -59,7 +60,7 @@ interface State {
 let timer: ReturnType<typeof setTimeout> | undefined;
 let sending: Promise<void> | null = null;
 let creating: Promise<void> | null = null;
-// Undo history: whole-draft snapshots. Skill and MCP folders are not in them: a removed item only
+// Undo history: whole-draft snapshots. Skill, MCP and action folders are not in them: a removed item only
 // loses its listing, its folder stays in the draft until save, so undo can list it again.
 let past: Family[] = [];
 let future: Family[] = [];
@@ -219,6 +220,7 @@ export const useStore = create<State>()((set, get) => {
       if (newId) set({ selectedId: newId });
     },
     updateAgent: (id, p) => edit((root) => { const a = findAgent(root, id); if (a) Object.assign(a, p); }, `${id}:${Object.keys(p).join(",")}`),
+    updateHooks: (hooks) => edit((_root, family) => { family.hooks = hooks; }, "hooks"),
     renameAgentId: (id, newId) => {
       const root = get().draft?.agents;
       if (!root || !/^[a-z0-9][a-z0-9-]*$/.test(newId)) return false;

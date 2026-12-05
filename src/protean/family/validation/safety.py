@@ -23,7 +23,7 @@ def _check_id(value: Any, where: str) -> str:
 
 
 def kept(folder: Path, family: dict[str, Any]) -> list[Path]:
-    """The files of skills and MCP servers that save would keep, plus LICENSE and README: what the
+    """The files of skills, MCP servers and hook actions that save would keep, plus LICENSE and README: what the
     family lists. Folders that are not listed (removed items) stay on disk until save and do not
     count. `family` must have passed the id checks."""
     dirs: list[Path] = []
@@ -38,6 +38,9 @@ def kept(folder: Path, family: dict[str, Any]) -> list[Path]:
             if isinstance(mcp, dict) and mcp.get("managedBy") == "harness":
                 dirs.append(folder / "mcps" / agent["id"] / mcp["id"])
         stack += agent.get("sub-agents") or []
+    for hook in family.get("hooks") or []:
+        if isinstance(hook, dict):
+            dirs.append(folder / "actions" / hook["action"])
     files = [p for d in dirs for p in d.rglob("*") if p.is_file()]
     if folder.is_dir():
         files += [
@@ -74,6 +77,13 @@ def check_draft(
                 mcp.get("id") if isinstance(mcp, dict) else None, f"{agent_id}.mcps"
             )
         stack += agent.get("sub-agents") or []
+    hooks = family.get("hooks") or []
+    if not isinstance(hooks, list):
+        raise _bad("hooks: must be a list.")
+    for hook in hooks:
+        _check_id(
+            hook.get("action") if isinstance(hook, dict) else None, "hooks.action"
+        )
     for agent_id in prompts:
         _check_id(agent_id, "prompts")
 

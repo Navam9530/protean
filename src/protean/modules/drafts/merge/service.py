@@ -6,28 +6,34 @@ import shutil
 from protean.core.errors import INTERNAL, UNRESOLVED, AppError
 from protean.family.validation import safety
 from protean.modules.drafts import store
-from protean.modules.drafts.merge.plan import name_clashes, plan
+from protean.modules.drafts.merge.plan import hook_warnings, name_clashes, plan
 from protean.modules.drafts.merge.schemas import MergePreview, MergeRequest, MergeTarget
 from protean.modules.drafts.schemas import DraftDoc, DraftOut
 
 
 def preview(name: str, target: MergeTarget) -> MergePreview:
     """What merging would add and what clashes. Changes nothing."""
-    m = plan(name, target, {})
+    m = plan(name, target, {}, {})
     return MergePreview(
         added=m.added,
         merged=m.merged,
         conflicts=m.conflicts,
+        action_conflicts=m.action_conflicts,
         renamed=m.renames,
-        warnings=name_clashes(m.family.get("agents")),
+        warnings=[*name_clashes(m.family.get("agents")), *hook_warnings(m)],
     )
 
 
 def merge(name: str, request: MergeRequest) -> DraftOut:
     """Add the import to the draft with the user's answers, then delete the import folder."""
-    m = plan(name, request, request.resolutions)
-    if m.conflicts:  # nothing has been written yet, so refusing here changes nothing
-        shown = ", ".join(c.agent_id for c in m.conflicts)
+    m = plan(name, request, request.resolutions, request.actions)
+    if (
+        m.conflicts or m.action_conflicts
+    ):  # nothing has been written yet: this changes nothing
+        shown = ", ".join(
+            [c.agent_id for c in m.conflicts]
+            + [f"actions/{a}" for a in m.action_conflicts]
+        )
         raise AppError(409, UNRESOLVED, f"Settle the conflicts first: {shown}.")
     # Check the limits (and ids) of the merged result before touching the disk.
     files = [p for src, _ in m.copies for p in src.rglob("*") if p.is_file()]

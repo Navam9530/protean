@@ -41,6 +41,9 @@ class MergeRequest(MergeTarget):
     resolutions: dict[str, AgentResolution] = Field(
         default_factory=dict
     )  # by draft agent id
+    actions: dict[str, Drop | Alias] = Field(
+        default_factory=dict
+    )  # by action folder name: the clashing ones
 
 
 class FieldConflict(CamelModel):
@@ -61,6 +64,9 @@ class MergePreview(CamelModel):
     added: list[str]  # agent ids that join the draft as new agents
     merged: list[str]  # agent ids that already exist and take what the import adds
     conflicts: list[AgentConflict]  # what the user has to settle first
+    action_conflicts: list[str] = Field(
+        default_factory=list
+    )  # action folders the draft has with other files
     renamed: dict[str, str] = Field(
         default_factory=dict
     )  # imported id -> the id it gets, when the draft already uses it

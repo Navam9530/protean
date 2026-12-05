@@ -1,16 +1,19 @@
-import { AlertTriangle, ArrowLeft, Check, Loader2, Redo2, Undo2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, Loader2, Redo2, Undo2, Zap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useStore } from "../../state/store";
 import FamilyCanvas from "../../canvas/FamilyCanvas";
 import AgentPanel from "../../panels/AgentPanel";
+import HooksPanel from "../../panels/HooksPanel";
 import RevealButton from "../../components/RevealButton";
 import SaveDialog from "../../components/SaveDialog";
 
 const STATUS = { idle: "Unsaved changes…", saving: "Saving…", saved: "Draft saved", error: "Not saved", conflict: "Changed elsewhere" } as const;
 
 export default function FamilyCreation() {
-  const { draft, families, materialized, close, selectedId, autosave, autosaveError, reload, flush, undo, redo, canUndo, canRedo } = useStore();
+  const { draft, families, materialized, close, select, selectedId, autosave, autosaveError, reload, flush, undo, redo, canUndo, canRedo } = useStore();
   const [saving, setSaving] = useState(false);
+  const [hooksOpen, setHooksOpen] = useState(false);
+  useEffect(() => { if (selectedId) setHooksOpen(false); }, [selectedId]); // one side panel at a time
 
   // Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z or Ctrl+Y redoes. Inside a text field the browser's own undo keeps working.
   useEffect(() => {
@@ -67,8 +70,13 @@ export default function FamilyCreation() {
         </div>
       )}
       <div className="workspace">
-        <FamilyCanvas />
+        <FamilyCanvas>
+          <button className={`btn canvas-hooks ${hooksOpen ? "primary" : ""}`} title="Hooks: run scripts when events happen" onClick={() => { setHooksOpen(!hooksOpen); select(null); }}>
+            <Zap size={14} /> Hooks{draft.hooks.length > 0 && <span className="count">{draft.hooks.length}</span>}
+          </button>
+        </FamilyCanvas>
         {selectedId && <AgentPanel key={selectedId} />}
+        {hooksOpen && !selectedId && <HooksPanel onClose={() => setHooksOpen(false)} />}
       </div>
       {saving && <SaveDialog name={draft.name} editing={editing} onClose={(saved) => { setSaving(false); if (saved) void close(); }} />}
     </div>

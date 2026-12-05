@@ -11,6 +11,12 @@ import adds without clashing is added by itself. What clashes is reported, and t
 each item: fields (keep the old, take the new, or write your own), and skills or MCP servers
 with the same id (drop the imported one, or keep both under another id).
 
+The import's hooks (family level, so they do not depend on `parentId` or the mode) are added
+to the draft's. An action folder the draft already has under the same name but with different
+files clashes like a skill: drop the imported one (and its hooks), or keep both under another
+name (its hooks follow). The same event and action twice is kept once, with the env names
+joined.
+
 Either way, an added agent keeps its id unless the draft already uses it; then it gets a free
 one ("lead-2"), and its prompt, skills and MCP folders follow it.
 """
@@ -34,6 +40,7 @@ from protean.modules.drafts.merge.schemas import (
     AgentConflict,
     AgentResolution,
     Alias,
+    Drop,
     FieldConflict,
     MergeTarget,
 )
@@ -62,6 +69,7 @@ class _Merge:
     )  # merge mode: the import's root id, which merges into the parent
     # imported id -> the id it gets in the draft, only where the draft already uses the id
     renames: dict[str, str]
+    actions: dict[str, Drop | Alias]  # the user's answers for clashing action folders
 
     # Results, filled in while walking the import
     copies: list[tuple[Path, Path]] = field(
@@ -70,6 +78,9 @@ class _Merge:
     added: list[str] = field(default_factory=list)  # ids of agents that were added
     merged: list[str] = field(default_factory=list)  # ids of draft agents merged into
     conflicts: list[AgentConflict] = field(default_factory=list)  # still unanswered
+    action_conflicts: list[str] = field(
+        default_factory=list
+    )  # action folders, unanswered
 
 
 def _agents(root: Any) -> dict[str, dict[str, Any]]:
@@ -125,13 +136,13 @@ def _decide(
     return choice.custom  # the user's own text
 
 
-def _alias(fix: Alias, taken: set[str], agent_id: str) -> str:
-    """The id the user chose for the imported item, which must not be in use on the agent."""
+def _alias(fix: Alias, taken: set[str], where: str) -> str:
+    """The id the user chose for the imported item, which must not be in use `where`."""
     if fix.alias in taken:
         raise AppError(
             422,
             INVALID_REQUEST,
-            f"“{fix.alias}” is already used on {agent_id}. Pick another id.",
+            f"“{fix.alias}” is already used {where}. Pick another id.",
         )
     return fix.alias
 
@@ -167,7 +178,7 @@ def _merge_lists(
             if fix is None:
                 conflict.skills.append(skill)
             elif isinstance(fix, Alias):  # keep both; a drop needs nothing done
-                alias = _alias(fix, {e["id"] for e in skills}, agent_id)
+                alias = _alias(fix, {e["id"] for e in skills}, f"on {agent_id}")
                 skills.append({**entry, "id": alias})
                 m.copies.append((src, m.draft_dir / "skills" / agent_id / alias))
 
@@ -198,7 +209,7 @@ def _merge_lists(
             conflict.mcps.append(mcp)
         elif isinstance(fix, Alias):
             taken = {e.get("id") for e in mcps if isinstance(e, dict)}
-            alias = _alias(fix, taken, agent_id)
+            alias = _alias(fix, taken, f"on {agent_id}")
             mcps.append({**entry, "id": alias})
             if harness:
                 m.copies.append((src, m.draft_dir / "mcps" / agent_id / alias))
@@ -265,6 +276,71 @@ def _place(m: _Merge, new: dict, parent: dict) -> None:
         _place(m, child, here)
 
 
+def _merge_hooks(m: _Merge, new_hooks: list[dict[str, Any]]) -> None:
+    """Add the import's hooks, and copy the action folders they run."""
+    hooks = m.family.get("hooks") or []
+    mine = {h.get("action") for h in hooks if isinstance(h, dict)}
+    target: dict[
+        str, str | None
+    ] = {}  # imported action -> its name here; None: left out
+    for action in dict.fromkeys(h["action"] for h in new_hooks):
+        src = m.import_dir / "actions" / action
+        dst = m.draft_dir / "actions" / action
+        target[action] = action
+        if action not in mine or not dst.is_dir():
+            m.copies.append(
+                (src, dst)
+            )  # new to the draft, or listed but never uploaded
+        elif not _same_folder(src, dst):
+            fix = m.actions.get(action)
+            if fix is None:
+                m.action_conflicts.append(action)
+                target[action] = None
+            elif isinstance(fix, Alias):
+                taken = mine | {t for t in target.values() if t}
+                alias = _alias(fix, taken, "by another action")
+                target[action] = alias
+                m.copies.append((src, m.draft_dir / "actions" / alias))
+            else:
+                target[action] = None
+    for entry in new_hooks:
+        action = target[entry["action"]]
+        if action is None:
+            continue
+        entry = {**entry, "action": action}
+        twin = next(
+            (
+                h
+                for h in hooks
+                if isinstance(h, dict)
+                and (h.get("event"), h.get("action")) == (entry["event"], action)
+            ),
+            None,
+        )
+        if twin is None:
+            hooks.append(entry)
+        elif entry.get("env"):
+            twin["env"] = list(dict.fromkeys([*(twin.get("env") or []), *entry["env"]]))
+    if hooks:
+        m.family["hooks"] = hooks
+
+
+def hook_warnings(m: _Merge) -> list[str]:
+    """Advice about the hooks in the merged family: an action shared by events, and agent ids
+    that changed (an action may check them)."""
+    hooks = [h for h in m.family.get("hooks") or [] if isinstance(h, dict)]
+    out = integrity.shared_actions(
+        (h.get("event", ""), h.get("action", "")) for h in hooks
+    )
+    if hooks and m.renames:
+        changed = ", ".join(f"{old} → {new}" for old, new in m.renames.items())
+        out.append(
+            f"Agents were renamed ({changed}). A hook action that checks agent ids "
+            "may need updating."
+        )
+    return out
+
+
 def name_clashes(root: Any) -> list[str]:
     """Agents with two sub-agents of one name (ignoring case): a parent could not tell its tools apart."""
     found, stack = [], [root]
@@ -304,7 +380,12 @@ def _renames(taken: set[str], tree: dict, merged: str | None) -> dict[str, str]:
     return renames
 
 
-def plan(name: str, target: MergeTarget, resolutions: dict) -> _Merge:
+def plan(
+    name: str,
+    target: MergeTarget,
+    resolutions: dict,
+    actions: dict[str, Drop | Alias],
+) -> _Merge:
     """Work out the merge in memory: the new family.json and prompts, the files to copy, what was
     added or merged, and what clashes. Writes nothing, so the preview and the merge share it."""
     draft = store.read(name)
@@ -326,6 +407,7 @@ def plan(name: str, target: MergeTarget, resolutions: dict) -> _Merge:
         agents=agents,
         merge_root=None,
         renames={},
+        actions=actions,
     )
     # The import as plain dicts shaped like the draft's, so the two can be combined directly.
     tree = imported.agents.model_dump(by_alias=True, exclude_none=True, mode="json")
@@ -333,4 +415,8 @@ def plan(name: str, target: MergeTarget, resolutions: dict) -> _Merge:
         m.merge_root = tree["id"]
     m.renames = _renames(set(agents), tree, m.merge_root)
     _place(m, tree, parent)  # walks the whole imported tree
+    _merge_hooks(
+        m,
+        imported.model_dump(by_alias=True, exclude_none=True, mode="json")["hooks"],
+    )
     return m

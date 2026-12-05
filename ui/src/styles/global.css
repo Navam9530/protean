@@ -108,6 +108,7 @@ input, textarea, select { font: inherit; color: var(--text); }
 /* ---------- canvas screen ---------- */
 .workspace { flex: 1; display: flex; min-height: 0; }
 .canvas-wrap { flex: 1; position: relative; min-width: 0; }
+.canvas-hooks { position: absolute; top: 14px; left: 14px; z-index: 5; }
 .react-flow { background: var(--bg) !important; --xy-edge-stroke-default: #3a3a3a; }
 .react-flow__node { pointer-events: all !important; transition: transform .45s cubic-bezier(.2,.8,.2,1); }
 .react-flow__edge-path { transition: d .45s cubic-bezier(.2,.8,.2,1); }
