@@ -15,7 +15,6 @@ def family(**changes) -> dict:
             "id": "lead",
             "name": "lead",
             "description": "Splits the review.",
-            "model": {"provider": "anthropic", "name": "m"},
             "mcps": [],
             "skills": [],
             "sub-agents": [

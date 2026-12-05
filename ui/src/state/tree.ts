@@ -10,7 +10,6 @@ export function newAgent(id: string, name: string): Agent {
     id,
     name,
     description: "",
-    model: { provider: "anthropic", name: "claude-sonnet-5-5" },
     position: { x: 0, y: 0 },
     mcps: [],
     skills: [],

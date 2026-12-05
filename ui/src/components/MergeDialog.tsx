@@ -13,7 +13,7 @@ function settled(preview: MergePreview, res: Record<string, AgentResolution>, ac
   });
 }
 
-const LABELS: Record<string, string> = { name: "Name", description: "Description", model: "Model", prompt: "Prompt" };
+const LABELS: Record<string, string> = { name: "Name", description: "Description", prompt: "Prompt" };
 const label = (field: string) => LABELS[field] ?? field.charAt(0).toUpperCase() + field.slice(1);
 
 /** How many choices a preview asks for, and how many are answered. */
@@ -90,7 +90,7 @@ function Conflict({ c, value, onChange }: { c: AgentConflict; value: AgentResolu
             </div>
             {custom ? (
               <textarea className={`textarea${f.field === "prompt" ? " tall" : ""}`} autoFocus value={p.custom} onChange={(e) => setField(f.field, { custom: e.target.value })} />
-            ) : f.field !== "model" && (
+            ) : (
               <button type="button" className="link" onClick={() => setField(f.field, { custom: show(f.old) })}>Or write your own</button>
             )}
           </div>

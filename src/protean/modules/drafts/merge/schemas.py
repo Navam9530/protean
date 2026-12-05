@@ -17,7 +17,7 @@ class MergeTarget(CamelModel):
 
 
 class Custom(CamelModel):
-    custom: str  # your own text instead of either version (not for `model`)
+    custom: str  # your own text instead of either version
 
 
 class Drop(CamelModel):
@@ -30,7 +30,7 @@ class Alias(CamelModel):
 
 class AgentResolution(CamelModel):
     """How to settle one agent that exists in both. Keys are field names ("name",
-    "description", "model", "prompt"), skill ids and MCP ids."""
+    "description", "prompt"), skill ids and MCP ids."""
 
     fields: dict[str, Literal["old", "new"] | Custom] = Field(default_factory=dict)
     skills: dict[str, Drop | Alias] = Field(default_factory=dict)

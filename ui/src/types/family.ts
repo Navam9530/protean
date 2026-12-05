@@ -27,16 +27,10 @@ export interface Hook {
   envValues?: Record<string, string>; // UI only: the values are kept in the keys folder, never in family.json
 }
 
-export interface ModelRef {
-  provider: string;
-  name: string;
-}
-
 export interface Agent {
   id: string;
   name: string;
   description: string;
-  model?: ModelRef;
   /** UI only: computed by the canvas layout, never stored in family.json. */
   position: { x: number; y: number };
   mcps: McpEntry[];

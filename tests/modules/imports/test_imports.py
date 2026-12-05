@@ -89,7 +89,6 @@ def test_import_returns_the_family_and_keeps_a_draft(client, home) -> None:
     assert body["warnings"] == []
     assert body["prompts"] == {"lead": "You lead.", "reviewer": "You review."}
     assert "prompt" not in body["agents"]
-    assert "model" not in body["agents"]["sub-agents"][0]  # unset fields are omitted
     folder = home / "imports" / body["importId"]
     assert (folder / "family.json").is_file() and (
         folder / "prompts" / "lead.md"
@@ -525,3 +524,11 @@ def test_an_upload_must_be_one_folder(client) -> None:
     assert "one folder" in upload_refused(client, ["a/family.json", "b/x.md"])
     r = client.post("/api/imports/upload", files=[])
     assert r.status_code == 422
+
+
+def test_a_family_may_not_choose_a_model(client) -> None:
+    agents = {**family()["agents"], "model": {"provider": "anthropic", "name": "m"}}
+    events = do_import(
+        client, good_files(**{"family.json": json.dumps(family(agents=agents))})
+    )
+    assert events[-1][0] == "error" and "model" in events[-1][1]["message"]

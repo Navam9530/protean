@@ -130,7 +130,6 @@ input, textarea, select { font: inherit; color: var(--text); }
 .agent .top { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .agent .name { font-weight: 600; font-size: 14px; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agent .root-tag { font-size: 9.5px; text-transform: uppercase; letter-spacing: .08em; padding: 1px 6px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); flex: none; }
-.agent .model { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .agent .stats { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--faint); font-size: 10.5px; white-space: nowrap; }
 .agent .stats i { width: 2px; height: 2px; border-radius: 50%; background: var(--faint); }
 

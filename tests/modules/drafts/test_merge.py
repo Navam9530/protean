@@ -106,7 +106,7 @@ def test_paired_agents_clash_only_where_the_values_differ(client, home) -> None:
     assert p["added"] == ["reviewer"] and p["merged"] == ["lead"]
     (c,) = p["conflicts"]
     assert c["agentId"] == "lead"
-    # name is equal, model and prompt are empty in the draft: only the description differs
+    # name is equal and the prompt is empty in the draft: only the description differs
     assert [f["field"] for f in c["fields"]] == ["description"]
     assert c["fields"][0]["new"] == "Splits the review."
 
@@ -144,7 +144,6 @@ def test_each_way_of_settling_a_field(client, home, choice, expected) -> None:
         body["family"]["agents"], "reviewer"
     )  # the import's reviewer came along
     assert body["prompts"]["lead"] == "You lead." and body["prompts"]["reviewer"]
-    assert agent(body["family"]["agents"], "lead")["model"]["provider"] == "anthropic"
 
 
 def test_a_skill_with_the_same_id_and_different_files_clashes(client, home) -> None:

@@ -45,11 +45,7 @@ from protean.modules.drafts.merge.schemas import (
     MergeTarget,
 )
 
-FIELDS = (
-    "name",
-    "description",
-    "model",
-)  # agent fields that can clash (the prompt is separate)
+FIELDS = ("name", "description")  # agent fields that can clash (the prompt is separate)
 
 
 @dataclass
@@ -131,8 +127,6 @@ def _decide(
         )
     if choice in ("old", "new"):
         return old if choice == "old" else new
-    if name == "model":
-        raise AppError(422, INVALID_REQUEST, "The model can only be kept or replaced.")
     return choice.custom  # the user's own text
 
 
@@ -221,9 +215,7 @@ def _merge_into(m: _Merge, old: dict, new: dict) -> None:
     res = m.resolutions.get(agent_id, AgentResolution())
     conflict = AgentConflict(agent_id=agent_id, imported_id=source_id)
     for name in FIELDS:
-        value = _decide(res, conflict, name, old.get(name), new.get(name))
-        if value is not None:  # do not add an empty `model` key to the draft agent
-            old[name] = value
+        old[name] = _decide(res, conflict, name, old.get(name), new.get(name))
     prompt = _decide(
         res, conflict, "prompt", m.prompts.get(agent_id), m.import_prompts[source_id]
     )

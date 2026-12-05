@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Trash2, X, FolderUp, Info } from "lucide-react";
 import { useStore } from "../state/store";
 import { findAgent, walk } from "../state/tree";
-import { PROVIDERS } from "../mock/models";
 import { uploadItem } from "../backend";
 import { slugify } from "../state/family";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -24,7 +23,6 @@ export default function AgentPanel() {
   const [confirm, setConfirm] = useState(false);
   if (!agent || !draft) return null;
   const isRoot = draft.agents.id === agent.id;
-  const provider = agent.model?.provider ?? "anthropic";
   const set = (p: Parameters<typeof updateAgent>[1]) => updateAgent(agent.id, p);
   // Skill and MCP folders are stored under the agent's id, so the id is fixed once it has any.
   const idLocked = agent.skills.length > 0 || agent.mcps.some((m) => m.managedBy === "harness");
@@ -99,20 +97,6 @@ export default function AgentPanel() {
               </label>
               <textarea className="textarea" style={{ minHeight: 64 }} value={agent.description} placeholder="What does this agent do? Parents read this to decide when to call it."
                 onChange={(e) => set({ description: e.target.value })} />
-            </div>
-            <div className="row">
-              <div className="field">
-                <label>Provider</label>
-                <select className="select" value={provider} onChange={(e) => set({ model: { provider: e.target.value, name: PROVIDERS[e.target.value][0] } })}>
-                  {Object.keys(PROVIDERS).map((p) => <option key={p}>{p}</option>)}
-                </select>
-              </div>
-              <div className="field">
-                <label>Model</label>
-                <select className="select" value={agent.model?.name} onChange={(e) => set({ model: { provider, name: e.target.value } })}>
-                  {PROVIDERS[provider].map((m) => <option key={m}>{m}</option>)}
-                </select>
-              </div>
             </div>
           </>
         )}

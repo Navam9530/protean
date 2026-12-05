@@ -21,7 +21,6 @@ function AgentNode({ data, id }: NodeProps) {
         <span className="name">{agent.name || agent.id}</span>
         {isRoot && <span className="root-tag">root</span>}
       </div>
-      <div className="model">{agent.model ? `${agent.model.provider} / ${agent.model.name}` : "no model"}</div>
       <div className="stats">
         <span>{plural(agent.mcps.length, "MCP")}</span>
         <i />

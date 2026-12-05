@@ -44,11 +44,6 @@ class _Strict(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
 
-class ModelRef(_Strict):
-    provider: str
-    name: str
-
-
 def _names(names: list[str] | None, pattern: str, rule: str) -> list[str] | None:
     """The names of values kept in the keys folder: valid, and each only once."""
     for name in names or []:
@@ -162,7 +157,6 @@ class Agent(_Strict):
     id: str
     name: str
     description: str = ""
-    model: ModelRef | None = None
     mcps: list[McpEntry] = []
     skills: list[Skill] = []
     sub_agents: list[Agent] = Field(default=[], alias="sub-agents")
