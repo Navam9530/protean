@@ -11,8 +11,12 @@ URL = f"/api/drafts/{DRAFT}"
 
 @pytest.fixture(autouse=True)
 def draft(client) -> None:
+    """A draft whose root is called "lead", like the root of the imports these tests add to it."""
     profile.set_github("me", None)
     client.post("/api/drafts", json={"kind": "blank", "repo": "my-crew"})
+    body = client.get(URL).json()
+    body["family"]["agents"]["id"] = body["family"]["agents"]["name"] = "lead"
+    assert client.put(URL, json=body).status_code == 200
 
 
 def preview(client, import_id, parent="lead", mode="append"):
@@ -79,7 +83,7 @@ def test_a_new_agent_joins_under_the_parent_with_its_prompt(client, home) -> Non
         "added": ["helper"],
         "merged": [],
         "conflicts": [],
-        "actionConflicts": [],
+        "hookConflicts": [],
         "renamed": {},
         "warnings": [],
     }

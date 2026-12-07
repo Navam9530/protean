@@ -50,5 +50,8 @@ SEARCH_CACHE_SECONDS = 60
 MAX_ZIP_BYTES = 20_000_000  # ~20 MB
 MAX_UNZIPPED_BYTES = 50_000_000  # ~50 MB
 MAX_FILES = 500
+# Left out of every skill, MCP server and hook folder at any depth, on top of its .gitignore
+# files. Dependencies and caches are installed on the user's machine, never shipped.
+IGNORED_NAMES = (".git", "node_modules", "__pycache__", ".venv", ".DS_Store")
 MAX_README_CHARS = 200_000
 DRAFT_DISK_FACTOR = 2  # a draft may hold removed items up to this many times the limits

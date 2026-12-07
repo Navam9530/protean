@@ -64,6 +64,20 @@ export function layout(root: Agent): void {
   walk(root, (a) => { a.position = { x: a.position.x, y: a.position.y - dy }; });
 }
 
+const FIT_PAD = 24;
+
+/**
+ * Where a laid-out tree of `content` size goes in a `box`, so that all of it shows: the scale (never
+ * above 1) and the top-left corner that centres it in what is left once `bottom` px of the box
+ * are given up to something that floats over them.
+ */
+export function fit(box: { w: number; h: number }, content: { w: number; h: number }, bottom = 0) {
+  const w = Math.max(box.w - 2 * FIT_PAD, 1);
+  const h = Math.max(box.h - bottom - 2 * FIT_PAD, 1);
+  const scale = Math.max(0.05, Math.min(1, w / content.w, h / content.h));
+  return { scale, x: FIT_PAD + (w - content.w * scale) / 2, y: FIT_PAD + (h - content.h * scale) / 2 };
+}
+
 /** True if `id` is `ancestor` itself or lies inside its subtree. */
 export function inSubtree(ancestor: Agent, id: string): boolean {
   return !!findAgent(ancestor, id);

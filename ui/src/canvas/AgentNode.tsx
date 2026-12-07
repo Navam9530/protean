@@ -3,6 +3,7 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Import, Plus } from "lucide-react";
 import { useStore } from "../state/store";
 import { useMarketplace } from "../state/marketplace";
+import { ofAgent, sentence, worst } from "../state/issues";
 import type { Agent } from "../types/family";
 
 export type AgentNodeData = { agent: Agent; isRoot: boolean };
@@ -12,10 +13,12 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 function AgentNode({ data, id }: NodeProps) {
   const { agent, isRoot } = data as unknown as AgentNodeData;
   const selected = useStore((s) => s.selectedId === id);
+  const level = useStore((s) => worst(ofAgent(s.issues, id))); // a string, so the box redraws only when it changes
+  const problems = useStore((s) => ofAgent(s.issues, id).slice(0, 3).map((i) => sentence(i.message)).join("\n"));
   const { select, addChild } = useStore();
   const openMarketplace = useMarketplace((m) => m.open);
   return (
-    <div className={`agent ${selected ? "selected" : ""} ${isRoot ? "is-root" : ""}`} onClick={() => select(id)}>
+    <div className={`agent ${selected ? "selected" : ""} ${isRoot ? "is-root" : ""} ${level ? `has-${level}` : ""}`} title={problems || undefined} onClick={() => select(id)}>
       {!isRoot && <Handle type="target" position={Position.Left} />}
       <div className="top">
         <span className="name">{agent.name || agent.id}</span>

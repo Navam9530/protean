@@ -1,17 +1,28 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Sparkles, X } from "lucide-react";
+import Issues from "../components/Issues";
 import RevealButton from "../components/RevealButton";
+import { mark, ofField, worst } from "../state/issues";
+import { useStore } from "../state/store";
 import type { Skill } from "../types/family";
+import type { Issue } from "../types/issue";
 import KeyValueEditor from "./KeyValueEditor";
 
-/** One skill of an agent: its folder, and the environment variables its scripts need. */
-export default function SkillRow({ draft, agentId, skill, onChange, onRemove }: {
-  draft: string; agentId: string; skill: Skill; onChange: (s: Skill) => void; onRemove: () => void;
+/** One skill of an agent: its folder, and the environment variables its scripts need. `issues` are
+ * the backend's complaints about this skill: it opens (and turns red) when one stops a save. */
+export default function SkillRow({ draft, agentId, skill, issues, onChange, onRemove }: {
+  draft: string; agentId: string; skill: Skill; issues: Issue[]; onChange: (s: Skill) => void; onRemove: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const focus = useStore((s) => s.focus);
+  const [open, setOpen] = useState(worst(issues) === "error");
+  const row = useRef<HTMLDivElement>(null);
+  useEffect(() => { // a click on an issue in the save dialog
+    if (focus?.kind === "skill" && focus.agentId === agentId && focus.itemId === skill.id) { setOpen(true); row.current?.scrollIntoView({ block: "nearest" }); }
+  }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const count = skill.env?.length ?? 0;
+  const env = ofField(issues, "env");
   return (
-    <div className="mcp">
+    <div className={`mcp ${mark(issues)}`} ref={row}>
       <div className="mcp-head" onClick={() => setOpen(!open)}>
         {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         <Sparkles size={14} color="var(--accent)" />
@@ -22,9 +33,10 @@ export default function SkillRow({ draft, agentId, skill, onChange, onRemove }: 
       </div>
       {open && (
         <div className="mcp-body">
-          <div className="field" style={{ marginBottom: 0 }}>
+          <Issues list={issues.filter((i) => i.field !== "env")} />
+          <div className={`field ${mark(env)}`} style={{ marginBottom: 0 }}>
             <label>Environment variables</label>
-            <KeyValueEditor names={skill.env ?? []} values={skill.envValues ?? {}} namePlaceholder="GITHUB_TOKEN" valuePlaceholder="value"
+            <KeyValueEditor names={skill.env ?? []} values={skill.envValues ?? {}} namePlaceholder="GITHUB_TOKEN" valuePlaceholder="value" issues={env}
               onChange={(env, envValues) => onChange({ ...skill, env: env.length ? env : undefined, envValues })} />
             <span className="hint">What this skill’s scripts need. The names go into family.json. The values stay on this device, in your keys folder, and are never published.</span>
           </div>

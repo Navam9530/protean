@@ -10,13 +10,13 @@ from protean.family.folder import Kind
 
 class RevealRequest(BaseModel):
     """A family or draft folder, or one skill or MCP's (kind, agentId, itemId), or one hook
-    action's (kind "actions", itemId)."""
+    folder's (kind "hooks", itemId: its cwd)."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     scope: Literal["family", "draft"]
     name: Name
-    kind: Kind | Literal["actions"] | None = None
+    kind: Kind | Literal["hooks"] | None = None
     agent_id: str | None = Field(None, alias="agentId", pattern=ID_PATTERN)
     item_id: str | None = Field(None, alias="itemId", pattern=ID_PATTERN)
 
@@ -27,6 +27,6 @@ class RevealRequest(BaseModel):
                 raise ValueError("agentId and itemId need a kind")
         elif self.item_id is None:
             raise ValueError("kind needs an itemId")
-        elif (self.kind == "actions") != (self.agent_id is None):
-            raise ValueError("an action has no agentId; skills and MCPs need one")
+        elif (self.kind == "hooks") != (self.agent_id is None):
+            raise ValueError("a hook folder has no agentId; skills and MCPs need one")
         return self

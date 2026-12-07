@@ -1,64 +1,94 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Trash2, X, FolderUp, Info } from "lucide-react";
 import { useStore } from "../state/store";
 import { findAgent, walk } from "../state/tree";
 import { uploadItem } from "../backend";
+import { skippedNote } from "../api";
 import { slugify } from "../state/family";
+import { mark, ofAgent, ofField, ofItem, worst } from "../state/issues";
+import type { Issue } from "../types/issue";
 import ConfirmDialog from "../components/ConfirmDialog";
+import Issues from "../components/Issues";
+import Req from "../components/Req";
+import ResizeHandle from "../components/ResizeHandle";
 import McpEditor from "./McpEditor";
 import SkillRow from "./SkillRow";
 
 type Tab = "general" | "prompt" | "tools" | "skills";
 type ToolsTab = "mcps" | "sub-agents";
 
+/** The tab an issue is shown in. */
+const tabOf = (i: Issue): Tab =>
+  i.kind === "skill" ? "skills" : i.kind === "mcp" || i.field === "sub-agents" ? "tools" : i.field === "prompt" ? "prompt" : "general";
+
 export default function AgentPanel() {
-  const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft } = useStore();
+  const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft, refreshIssues } = useStore();
+  const issues = useStore((s) => s.issues);
+  const focus = useStore((s) => s.focus);
   const [skillError, setSkillError] = useState<string | null>(null);
+  const [skillNote, setSkillNote] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
-  const [tab, setTab] = useState<Tab>("general");
-  const [toolsTab, setToolsTab] = useState<ToolsTab>("mcps");
   const agent = draft && selectedId ? findAgent(draft.agents, selectedId) : null;
+  const mine = agent ? ofAgent(issues, agent.id) : [];
+  // Open on the first tab that has an error (else advice), so a click on a red box lands on the problem.
+  const [tab, setTab] = useState<Tab>(() => { const first = mine.find((i) => i.severity === "error") ?? mine[0]; return first ? tabOf(first) : "general"; });
+  const [toolsTab, setToolsTab] = useState<ToolsTab>("mcps");
   const [idText, setIdText] = useState(agent?.id ?? "");
   const [idErr, setIdErr] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  useEffect(() => { // a click on a problem in the save dialog
+    if (!focus || focus.agentId !== selectedId) return;
+    setTab(tabOf(focus));
+    if (focus.kind === "mcp") setToolsTab("mcps");
+    if (focus.field === "sub-agents") setToolsTab("sub-agents");
+  }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!agent || !draft) return null;
   const isRoot = draft.agents.id === agent.id;
   const set = (p: Parameters<typeof updateAgent>[1]) => updateAgent(agent.id, p);
   // Skill and MCP folders are stored under the agent's id, so the id is fixed once it has any.
   const idLocked = agent.skills.length > 0 || agent.mcps.some((m) => m.managedBy === "harness");
+  const at = (field: string) => ofField(mine.filter((i) => i.kind === "agent"), field);
+  const levelOf = (t: Tab) => worst(mine.filter((i) => tabOf(i) === t));
+  const childLevel = (id: string) => worst(ofAgent(issues, id));
 
   /** Upload first, then list the id in family.json (autosave writes it). */
   async function addSkill(files: File[]) {
     if (!files.length || !draft) return;
     const id = slugify(files[0].webkitRelativePath.split("/")[0]);
-    setSkillError(null);
+    setSkillError(null); setSkillNote(null);
     if (!id) return setSkillError("The folder name must contain letters or digits.");
     setUploading(true);
     try {
       await ensureDraft(); // the folder goes into the draft, which is made on the first change
-      await uploadItem(draft.name, agent!.id, "skills", id, files);
+      const out = await uploadItem(draft.name, agent!.id, "skills", id, files);
+      setSkillNote(skippedNote(out.skipped) || null);
       if (!agent!.skills.some((s) => s.id === id)) set({ skills: [...agent!.skills, { id }] });
+      else void refreshIssues(); // the same folder again: its issues may have changed
     } catch (e) { setSkillError((e as Error).message); }
     setUploading(false);
   }
   /** Only unlist it: the folder stays in the draft until it is saved, so undo can bring it back. */
   const dropSkill = (id: string) => set({ skills: agent!.skills.filter((x) => x.id !== id) });
 
-  const tabs: [Tab, string, React.ReactNode, number?][] = [
-    ["general", "General", null],
-    ["prompt", "Prompt", null],
-    ["tools", "Tools", null, agent.mcps.length + agent["sub-agents"].length],
-    ["skills", "Skills", null, agent.skills.length],
+  const tabs: [Tab, string, number?][] = [
+    ["general", "General"],
+    ["prompt", "Prompt"],
+    ["tools", "Tools", agent.mcps.length + agent["sub-agents"].length],
+    ["skills", "Skills", agent.skills.length],
   ];
 
   return (
     <aside className="panel">
+      <ResizeHandle menu="panel" edge="left" label="Resize the panel" />
       <div className="tabs">
-        {tabs.map(([k, label, icon, n]) => (
-          <button key={k} className={`tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>
-            {label}{n ? <span className="count">{n}</span> : null}
-          </button>
-        ))}
+        {tabs.map(([k, label, n]) => {
+          const level = levelOf(k);
+          return (
+            <button key={k} className={`tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>
+              {label}{n ? <span className="count">{n}</span> : null}{level && <span className={`dot ${level}`} />}
+            </button>
+          );
+        })}
         <button className="btn ghost icon tabs-close" title="Close" aria-label="Close" onClick={() => select(null)}><X size={16} /></button>
       </div>
 
@@ -66,14 +96,15 @@ export default function AgentPanel() {
         {tab === "general" && (
           <>
             <div className="row">
-              <div className="field">
-                <label>Name</label>
-                <input className="input" value={agent.name} onChange={(e) => set({ name: e.target.value })} />
+              <div className={`field ${mark(at("name"))}`}>
+                <label>Name <Req /></label>
+                <input className={`input ${mark(at("name"))}`} value={agent.name} onChange={(e) => set({ name: e.target.value })} />
+                <Issues list={at("name")} />
               </div>
-              <div className="field">
-                <label>ID</label>
+              <div className={`field ${mark(at("id"))}`}>
+                <label>ID <Req /></label>
                 <input
-                  className={`input mono ${idErr ? "error" : ""}`}
+                  className={`input mono ${idErr ? "error" : mark(at("id"))}`}
                   value={idText}
                   disabled={idLocked}
                   title={idLocked ? "Remove this agent’s skills and harness MCP servers to change its id" : undefined}
@@ -84,10 +115,12 @@ export default function AgentPanel() {
                   }}
                   onBlur={() => { if (idErr) { setIdText(agent.id); setIdErr(false); } }}
                 />
+                <Issues list={at("id")} />
               </div>
             </div>
             {idErr && <p className="hint" style={{ color: "var(--danger)", marginTop: -8 }}>IDs must be unique, lowercase letters, digits or dashes.</p>}
-            <div className="field">
+            <Issues list={at("sub-agents")} />
+            <div className={`field ${mark(at("description"))}`}>
               <label>Description
                 {isRoot && (
                   <span className="info-tip" tabIndex={0} data-tip="This text is shown on the family’s card on the home screen." aria-label="This text is shown on the family’s card on the home screen.">
@@ -95,32 +128,40 @@ export default function AgentPanel() {
                   </span>
                 )}
               </label>
-              <textarea className="textarea" style={{ minHeight: 64 }} value={agent.description} placeholder="What does this agent do? Parents read this to decide when to call it."
+              <textarea className={`textarea ${mark(at("description"))}`} style={{ minHeight: 64 }} value={agent.description} placeholder="What does this agent do? Parents read this to decide when to call it."
                 onChange={(e) => set({ description: e.target.value })} />
+              <Issues list={at("description")} />
             </div>
           </>
         )}
 
         {tab === "prompt" && (
-          <div className="field">
+          <div className={`field ${mark(at("prompt"))}`}>
             <label>System prompt</label>
-            <textarea className="textarea mono" style={{ minHeight: 360 }} placeholder="You are…" value={agent.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} />
+            <textarea className={`textarea mono ${mark(at("prompt"))}`} style={{ minHeight: 360 }} placeholder="You are…" value={agent.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} />
             <span className="hint">Saved as prompts/{agent.id}.md</span>
+            <Issues list={at("prompt")} />
           </div>
         )}
 
         {tab === "tools" && (
           <>
             <div className="seg" style={{ marginBottom: 14 }}>
-              <button className={toolsTab === "mcps" ? "on" : ""} onClick={() => setToolsTab("mcps")}>MCPs{agent.mcps.length > 0 && ` (${agent.mcps.length})`}</button>
-              <button className={toolsTab === "sub-agents" ? "on" : ""} onClick={() => setToolsTab("sub-agents")}>Sub-Agents{agent["sub-agents"].length > 0 && ` (${agent["sub-agents"].length})`}</button>
+              <button className={toolsTab === "mcps" ? "on" : ""} onClick={() => setToolsTab("mcps")}>
+                MCPs{agent.mcps.length > 0 && ` (${agent.mcps.length})`}
+                {worst(mine.filter((i) => i.kind === "mcp")) && <span className={`dot ${worst(mine.filter((i) => i.kind === "mcp"))}`} />}
+              </button>
+              <button className={toolsTab === "sub-agents" ? "on" : ""} onClick={() => setToolsTab("sub-agents")}>
+                Sub-Agents{agent["sub-agents"].length > 0 && ` (${agent["sub-agents"].length})`}
+                {worst(agent["sub-agents"].flatMap((c) => ofAgent(issues, c.id))) && <span className={`dot ${worst(agent["sub-agents"].flatMap((c) => ofAgent(issues, c.id)))}`} />}
+              </button>
             </div>
-            {toolsTab === "mcps" && <McpEditor draft={draft.name} agentId={agent.id} value={agent.mcps} onChange={(mcps) => set({ mcps })} />}
+            {toolsTab === "mcps" && <McpEditor draft={draft.name} agentId={agent.id} value={agent.mcps} issues={mine} onChange={(mcps) => set({ mcps })} />}
             {toolsTab === "sub-agents" && (
               <div className="field">
                 {agent["sub-agents"].length === 0 && <span className="hint">None. Use the + button on the canvas to add one.</span>}
                 {agent["sub-agents"].map((c) => (
-                  <button key={c.id} className="child-link" onClick={() => select(c.id)}>
+                  <button key={c.id} className={`child-link ${mark(ofAgent(issues, c.id))}`} title={childLevel(c.id) ? "This agent has something to fix" : undefined} onClick={() => select(c.id)}>
                     {c.name || c.id}
                   </button>
                 ))}
@@ -133,7 +174,7 @@ export default function AgentPanel() {
           <>
             {agent.skills.length === 0 && <p className="hint" style={{ marginTop: 0 }}>No skills attached.</p>}
             {agent.skills.map((s) => (
-              <SkillRow key={s.id} draft={draft.name} agentId={agent.id} skill={s} onRemove={() => dropSkill(s.id)}
+              <SkillRow key={s.id} draft={draft.name} agentId={agent.id} skill={s} issues={ofItem(mine, "skill", s.id)} onRemove={() => dropSkill(s.id)}
                 onChange={(n) => set({ skills: agent.skills.map((x) => (x.id === s.id ? n : x)) })} />
             ))}
             <label className={`btn ${uploading ? "disabled" : ""}`}>
@@ -143,6 +184,7 @@ export default function AgentPanel() {
                 webkitdirectory="" onChange={(e) => { void addSkill(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
             </label>
             <p className="hint">The folder must contain SKILL.md. Its name becomes the skill’s id; uploading the same name again replaces it.</p>
+            {skillNote && <p className="hint">{skillNote}</p>}
             {skillError && <div className="mp-error">{skillError}</div>}
           </>
         )}

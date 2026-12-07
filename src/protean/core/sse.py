@@ -24,8 +24,11 @@ def _frame(event: str, data: dict) -> bytes:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode()
 
 
-def _error(code: str, message: str) -> bytes:
-    return _frame("error", {"code": code, "message": message})
+def _error(code: str, message: str, issues: list[dict] | None = None) -> bytes:
+    data: dict = {"code": code, "message": message}
+    if issues:
+        data["issues"] = issues
+    return _frame("error", data)
 
 
 async def _frames(events: AsyncGenerator[Event]) -> AsyncIterator[bytes]:
@@ -37,7 +40,7 @@ async def _frames(events: AsyncGenerator[Event]) -> AsyncIterator[bytes]:
                     return
         yield _error(INTERNAL, "The operation ended without a result.")
     except AppError as exc:
-        yield _error(exc.code, exc.message)
+        yield _error(exc.code, exc.message, exc.issues)
     except Exception:
         log.exception("Unexpected failure inside an event stream")
         yield _error(INTERNAL, "Something went wrong. See the log for details.")

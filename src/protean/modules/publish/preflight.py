@@ -12,7 +12,7 @@ from protean.core.errors import (
     TOO_LARGE,
     AppError,
 )
-from protean.family.folder import EXTRA_FILES
+from protean.family.folder import EXTRA_FILES, shipped
 from protean.family.schemas import Family, read_family
 from protean.family.validation import integrity
 from protean.identity import profile, tokens
@@ -54,16 +54,16 @@ def check(name: str, folder: Path) -> Family:
     return family
 
 
-def family_files(folder: Path) -> list[Path]:
-    """Every file to publish except the README and LICENSE, with the same limits as import."""
+def family_files(folder: Path, family: Family) -> list[Path]:
+    """Every file to publish except the README and LICENSE: what family.json lists, without what
+    the item folders leave out, with the same limits as import."""
+    listed = family.model_dump(by_alias=True, exclude_none=True, mode="json")
     files, total = [], 0
-    for p in sorted(folder.rglob("*")):
+    for p in sorted(shipped(folder, listed)):
         if p.is_symlink():
             raise AppError(
                 422, INVALID_FAMILY, f"“{p.relative_to(folder)}” is a link, not a file."
             )
-        if not p.is_file():
-            continue
         rel = p.relative_to(folder)
         if len(rel.parts) == 1 and rel.name.upper().startswith(EXTRA_FILES):
             continue

@@ -46,7 +46,8 @@ input, textarea, select { font: inherit; color: var(--text); }
   padding: 7px 10px; outline: none; transition: border-color .15s, box-shadow .15s; }
 .input:focus, .textarea:focus, .select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .input.mono, .textarea.mono { font-family: var(--mono); font-size: 12px; }
-.input.error { border-color: var(--danger); }
+.input.error, .textarea.error, .select.error { border-color: var(--danger); }
+.input.todo, .textarea.todo, .select.todo { border-color: rgba(245,165,36,.6); }
 .textarea { resize: vertical; min-height: 80px; line-height: 1.55; }
 .row { display: flex; gap: 10px; }
 .row > * { flex: 1; min-width: 0; }
@@ -139,7 +140,7 @@ input, textarea, select { font: inherit; color: var(--text); }
 .add-btn:hover { background: var(--text); color: #0a0a0a; border-color: var(--text); transform: scale(1.1); }
 
 /* ---------- side panel ---------- */
-.panel { width: 420px; flex: none; border-left: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; animation: slide .25s cubic-bezier(.2,.8,.2,1); }
+.panel { position: relative; width: var(--panel-w, 420px); max-width: 60vw; flex: none; border-left: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; animation: slide .25s cubic-bezier(.2,.8,.2,1); }
 @keyframes slide { from { transform: translateX(24px); opacity: 0; } }
 .panel-head { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
 .panel-head .t { flex: 1; min-width: 0; }
@@ -183,7 +184,7 @@ input, textarea, select { font: inherit; color: var(--text); }
 /* ---------- shell + sidebar ---------- */
 .shell { height: 100%; display: flex; }
 .main { flex: 1; min-width: 0; height: 100%; }
-.sidebar { width: 216px; flex: none; display: flex; flex-direction: column; background: var(--surface); border-right: 1px solid var(--border); }
+.sidebar { position: relative; width: var(--sidebar-w, 216px); max-width: 35vw; flex: none; display: flex; flex-direction: column; background: var(--surface); border-right: 1px solid var(--border); }
 .sb-brand { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px; font-weight: 600; letter-spacing: -.01em; border-bottom: 1px solid var(--border); }
 .sidebar { overflow: hidden; transition: width .18s ease; }
 .sb-title { white-space: nowrap; }
@@ -230,7 +231,7 @@ input, textarea, select { font: inherit; color: var(--text); }
 
 /* ---------- marketplace drawer ---------- */
 .head-actions { display: flex; gap: 8px; }
-.mp { position: fixed; top: 0; right: 0; bottom: 0; width: 520px; max-width: 100vw; z-index: 90; display: flex; flex-direction: column;
+.mp { position: fixed; top: 0; right: 0; bottom: 0; width: var(--mp-w, 520px); max-width: 100vw; z-index: 90; display: flex; flex-direction: column;
   background: var(--surface); border-left: 1px solid var(--border-strong); box-shadow: -20px 0 50px rgba(0,0,0,.45); animation: slide .2s cubic-bezier(.2,.8,.2,1); }
 @keyframes slide { from { transform: translateX(24px); opacity: 0; } }
 .mp-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
@@ -353,7 +354,7 @@ input, textarea, select { font: inherit; color: var(--text); }
 .imp-main { position: relative; flex: 1; min-height: 0; }
 .imp-canvas { position: absolute; inset: 0; background: radial-gradient(circle at 1px 1px, #232323 1px, transparent 0) 0 0/22px 22px, var(--bg); overflow: hidden; }
 .imp-canvas.empty { display: grid; place-items: center; color: var(--faint); }
-.imp-world { position: absolute; left: 50%; top: 42%; transform-origin: center; }
+.imp-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; transition: transform .25s ease; }
 .imp-world > svg { position: absolute; inset: 0; overflow: visible; fill: none; stroke: var(--border-strong); stroke-width: 2; }
 .imp-node { position: absolute; display: flex; flex-direction: column; justify-content: center; padding: 0 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--border); transition: border-color .2s, box-shadow .2s; }
 .imp-node b { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -364,7 +365,7 @@ input, textarea, select { font: inherit; color: var(--text); }
 .imp-node.ok { border-color: rgba(95,211,141,.5); } .imp-node.ok i { color: var(--ok); }
 .imp-node.warning { border-color: rgba(245,165,36,.6); } .imp-node.warning i { color: #f5a524; }
 .imp-node.error { border-color: var(--danger); } .imp-node.error i { color: var(--danger); }
-.imp-dock { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(700px, calc(100% - 32px)); background: var(--surface-3); border: 1px solid var(--border-strong); border-radius: 14px; padding: 12px 16px; max-height: 70%; overflow: auto; }
+.imp-dock { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); width: min(700px, calc(100% - 32px)); background: var(--surface-3); border: 1px solid var(--border-strong); border-radius: 14px; padding: 12px 16px; max-height: 50%; overflow: auto; }
 .steps { display: flex; }
 .step { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; position: relative; font-size: 12px; color: var(--muted); }
 .step + .step::before { content: ""; position: absolute; left: -50%; right: 50%; top: 10px; height: 2px; background: var(--border-strong); }
@@ -413,3 +414,52 @@ input, textarea, select { font: inherit; color: var(--text); }
 .info-tip:hover, .info-tip:focus-visible { color: var(--text); }
 .info-tip::after { content: attr(data-tip); position: absolute; left: -4px; top: calc(100% + 6px); width: 220px; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text); font-size: 12px; line-height: 1.45; letter-spacing: 0; text-transform: none; font-weight: 400; box-shadow: 0 6px 18px rgba(0,0,0,.4); opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 5; }
 .info-tip:hover::after, .info-tip:focus-visible::after { opacity: 1; }
+
+/* Issues: red for what stops a save, amber for advice. Used on the canvas, the tabs, the cards and the fields. */
+.issue { display: flex; gap: 6px; align-items: flex-start; margin: 5px 0 0; font-size: 11.5px; line-height: 1.4; }
+.issue svg { flex: none; margin-top: 2px; }
+.issue.error { color: var(--danger); }
+.issue.warning { color: #e6c58a; }
+.field.error > label, .field.error > .label { color: var(--danger); }
+.field.todo > label, .field.todo > .label { color: #f5a524; }
+.dot { width: 6px; height: 6px; border-radius: 50%; flex: none; display: inline-block; }
+.dot.error { background: var(--danger); }
+.dot.warning { background: #f5a524; }
+.seg button .dot { margin-left: 6px; vertical-align: 1px; }
+.mcp.error, .child-link.error { border-color: rgba(255,107,107,.65); }
+.mcp.todo, .child-link.todo { border-color: rgba(245,165,36,.55); }
+.agent.has-warning { border-color: rgba(245,165,36,.75); }
+.agent.has-error { border-color: var(--danger); box-shadow: 0 0 0 1px rgba(255,107,107,.3); }
+.agent.selected.has-warning { border-color: rgba(245,165,36,.9); box-shadow: 0 0 0 3px rgba(245,165,36,.18), inset 0 1px 0 rgba(255,255,255,.04); }
+.agent.selected.has-error { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(255,107,107,.22), inset 0 1px 0 rgba(255,255,255,.04); }
+.btn.canvas-hooks.has-error { border-color: var(--danger); color: var(--danger); }
+.btn.canvas-hooks.has-warning { border-color: rgba(245,165,36,.75); }
+
+/* A mandatory field: a red asterisk after its label, with a tooltip */
+.req { position: relative; display: inline-block; margin-left: 4px; color: var(--danger); font-weight: 600; cursor: help; outline: none; text-transform: none; letter-spacing: 0; }
+.req::after { content: attr(data-tip); position: absolute; left: -6px; top: calc(100% + 4px); padding: 4px 8px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text); font-size: 11.5px; font-weight: 400; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,.4); opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 5; }
+.req:hover::after, .req:focus-visible::after { opacity: 1; }
+
+/* The MCP form: the server's settings, then the client's, then the tools */
+.mcp-group { margin: 6px 0 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); font-weight: 600; }
+
+/* The problems of a failed save, each a button that goes to its place */
+.save-issues { list-style: none; margin: 12px 0 0; padding: 0; max-height: 300px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.save-issues button { display: flex; gap: 10px; align-items: flex-start; width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); }
+.save-issues button:hover { border-color: var(--border-strong); }
+.save-issues svg { flex: none; margin-top: 3px; }
+.save-issues .error svg { color: var(--danger); }
+.save-issues .warning svg { color: #f5a524; }
+.save-issues .where { font-size: 12.5px; color: var(--text); }
+.save-issues .what { font-size: 12px; color: var(--muted); }
+
+/* ---------- resizable menus (state/layout.ts keeps the widths; the max-widths above must match its shares) ---------- */
+.resizer { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 6; cursor: col-resize; touch-action: none; outline: none; }
+.resizer.left { left: -5px; } /* straddles the border of a menu docked on the right */
+.resizer.right { right: 0; } /* inside the edge: the sidebar clips whatever sticks out */
+.resizer::after { content: ""; position: absolute; top: 0; bottom: 0; width: 2px; background: transparent; transition: background .15s; }
+.resizer.left::after { left: 4px; }
+.resizer.right::after { right: 0; }
+.resizer:hover::after, .resizer:active::after, .resizer:focus-visible::after { background: var(--accent); }
+body.resizing { cursor: col-resize; user-select: none; }
+body.resizing .sidebar { transition: none; } /* the width follows the pointer, it does not glide */

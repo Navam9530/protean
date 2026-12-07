@@ -16,8 +16,10 @@ from protean.family.folder import (
     family_json,
     read_prompts,
 )
+from protean.family.issue import Issue
 from protean.family.schemas import Agent, Family, read_family
 from protean.family.validation import safety
+from protean.family.validation.collect import collect
 from protean.identity import profile
 from protean.modules.drafts.schemas import (
     Blank,
@@ -51,8 +53,8 @@ def _ensure_free(name: str) -> None:
 
 def _blank() -> Family:
     root = Agent(
-        id="lead",
-        name="lead",
+        id="root",
+        name="Root",
         description="Coordinates the family and delegates work to sub-agents.",
     )
     return Family(
@@ -95,7 +97,17 @@ def read(name: str) -> DraftOut:
         prompts=prompts,
         secrets=values.read("draft", name),
         updated_at=_updated_at(folder),
+        issues=collect(folder, family, prompts, "draft", name),
     )
+
+
+def issues(name: str) -> list[Issue]:
+    """Everything wrong, or worth fixing, in the draft as it is on disk."""
+    folder = _folder(name)
+    family = read_json(folder / "family.json")
+    if family is None:
+        raise AppError(404, NOT_FOUND, f"There is no draft named “{name}”.")
+    return collect(folder, family, read_prompts(folder), "draft", name)
 
 
 def _forget_values(name: str) -> None:

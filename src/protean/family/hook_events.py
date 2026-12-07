@@ -1,6 +1,6 @@
 """The 12 agent events a family's hooks can listen to, and the JSON each one carries.
 
-A hook's action gets one of these as JSON on stdin; what it prints is ignored. The models are
+A hook's command gets one of these as JSON on stdin; what it prints is ignored. The models are
 the single definition of the keys: a harness must provide every key listed here and may add
 keys or values (hence `extra="allow"`); a script ignores keys it does not know.
 

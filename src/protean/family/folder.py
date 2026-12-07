@@ -4,20 +4,25 @@
     prompts/<agent-id>.md
     skills/<agent-id>/<skill-id>/...
     mcps/<agent-id>/<mcp-id>/...        (harness-managed MCP servers only)
-    actions/<action>/...                (what family.json's hooks run; any files)
+    hooks/<cwd>/...                     (the folder a hook runs in, when it names one; any files)
     LICENSE*, README*                   (kept as they are)
 
-Names are <owner>_<repo>. Only names made of these parts ever reach the file system.
+Only what family.json lists is kept, and inside the folders of skills, MCP servers and hooks only
+what `ignore` lets count. Names are <owner>_<repo>. Only names made of these parts ever reach the
+file system.
 """
 
 import filecmp
 import json
 import shutil
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from protean.core.errors import INTERNAL, AppError
+from protean.core.storage import read_json
+from protean.family import ignore
 from protean.family.schemas import Family, walk_agents
 
 EXTRA_FILES = ("LICENSE", "LICENCE", "COPYING", "README")
@@ -42,12 +47,83 @@ def family_json(family: Family) -> str:
     return json.dumps(data, indent=2)
 
 
+def agent_dicts(family: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Every agent of a family given as a dict (a draft may be unfinished)."""
+    stack = [family.get("agents")]
+    while stack:
+        agent = stack.pop()
+        if isinstance(agent, dict):
+            yield agent
+            stack += agent.get("sub-agents") or []
+
+
+def item_dirs(family: dict[str, Any]) -> list[Path]:
+    """The folders, relative to the family folder, that family.json lists: a skill's, a
+    harness-managed MCP server's and a hook's `cwd`. `family` may be an unfinished draft, but must
+    have passed the id checks."""
+    dirs: list[Path] = []
+    for agent in agent_dicts(family):
+        dirs += [
+            Path("skills", agent["id"], skill["id"])
+            for skill in agent.get("skills") or []
+        ]
+        dirs += [
+            Path("mcps", agent["id"], mcp["id"])
+            for mcp in agent.get("mcps") or []
+            if isinstance(mcp, dict) and mcp.get("managedBy") == "harness"
+        ]
+    dirs += [
+        Path("hooks", hook["cwd"])
+        for hook in family.get("hooks") or []
+        if isinstance(hook, dict) and hook.get("cwd")
+    ]
+    return list(dict.fromkeys(dirs))
+
+
+def _entries(folder: Path, family: dict[str, Any], counted: bool) -> list[Path]:
+    """What the listed item folders hold (`counted`: only what `ignore` lets count), and the
+    LICENSE and README of the family."""
+    entries: list[Path] = []
+    for item in item_dirs(family):
+        found = (
+            ignore.files(folder / item) if counted else ignore.everything(folder / item)
+        )
+        entries += found
+    if folder.is_dir():
+        entries += [
+            p
+            for p in folder.iterdir()
+            if p.is_file() and p.name.upper().startswith(EXTRA_FILES)
+        ]
+    return entries
+
+
+def kept(folder: Path, family: dict[str, Any], counted: bool = True) -> list[Path]:
+    """The files of skills, MCP servers and hook folders that save would keep, plus LICENSE and
+    README: what the family lists. Folders that are not listed (removed items) stay on disk until
+    save and do not count. With `counted=False` the files that `ignore` leaves out are in it
+    too: what is really on disk. `family` must have passed the id checks."""
+    return [p for p in _entries(folder, family, counted) if p.is_file()]
+
+
+def shipped(folder: Path, family: dict[str, Any]) -> list[Path]:
+    """Every file of a saved family, and so what publishing and exporting carry: family.json, the
+    prompts of its agents, and what `kept` counts. A link is in it for the caller to refuse."""
+    files = [
+        folder / "family.json",
+        *(folder / "prompts" / f"{agent['id']}.md" for agent in agent_dicts(family)),
+        *_entries(folder, family, True),
+    ]
+    return [p for p in files if p.is_file() or p.is_symlink()]
+
+
 def copy_family(src: Path, dst: Path, family: Family) -> None:
     """Copy what `family` lists, plus LICENSE and README, from `src` into the new folder `dst`.
 
     family.json is written from `family` itself (so the caller can set the name); anything in
-    `src` that family.json does not list is left behind. Listed files that are missing are
-    skipped: checking that they exist is the integrity check's job.
+    `src` that family.json does not list is left behind, and so is what `ignore` leaves out of a
+    listed folder. Listed files that are missing are skipped: checking that they exist is the
+    integrity check's job.
     """
     dst.mkdir(parents=True)
     (dst / "family.json").write_text(family_json(family), encoding="utf-8")
@@ -56,18 +132,10 @@ def copy_family(src: Path, dst: Path, family: Family) -> None:
         if prompt.is_file():
             (dst / "prompts").mkdir(exist_ok=True)
             shutil.copy2(prompt, dst / "prompts" / prompt.name)
-        listed = [("skills", skill.id) for skill in agent.skills] + [
-            ("mcps", mcp.id) for mcp in agent.mcps if mcp.managed_by == "harness"
-        ]
-        for kind, item in listed:
-            item_dir = src / kind / agent.id / item
-            if item_dir.is_dir():
-                shutil.copytree(item_dir, dst / kind / agent.id / item, symlinks=True)
-    for action in dict.fromkeys(hook.action for hook in family.hooks):
-        if (src / "actions" / action).is_dir():
-            shutil.copytree(
-                src / "actions" / action, dst / "actions" / action, symlinks=True
-            )
+    data = family.model_dump(by_alias=True, exclude_none=True, mode="json")
+    for item in item_dirs(data):
+        if (src / item).is_dir():
+            ignore.copy(src / item, dst / item)
     for entry in src.iterdir():
         if entry.is_file() and entry.name.upper().startswith(EXTRA_FILES):
             shutil.copy2(entry, dst / entry.name)
@@ -90,11 +158,13 @@ def build_folder(final: Path, fill) -> None:
 
 
 def _files(folder: Path) -> list[Path]:
-    return sorted(p.relative_to(folder) for p in folder.rglob("*") if p.is_file())
+    family = read_json(folder / "family.json") or {}
+    return sorted(p.relative_to(folder) for p in shipped(folder, family))
 
 
 def differs(new: Path, old: Path) -> bool:
-    """Whether two family folders differ in any file. family.json is compared without its
+    """Whether two family folders differ in any file that belongs to the family: what is left
+    out (installs, caches, anything unlisted) does not count. family.json is compared without its
     version, because a changed version is the result of a save, not an edit."""
     names = _files(new)
     if names != _files(old):

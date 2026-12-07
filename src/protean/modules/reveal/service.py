@@ -1,4 +1,4 @@
-"""Show a family, draft, skill, MCP server or hook action folder in the system file manager.
+"""Show a family, draft, skill, MCP server or hook folder in the system file manager.
 
 The server runs on the user's own machine, so it can open the folder for them. The path is built
 from validated names under the workspace and must already exist; the client never sends a path.
@@ -18,7 +18,7 @@ def folder(
     scope: str, name: str, kind: str | None, agent_id: str | None, item_id: str | None
 ) -> Path:
     base = (config.FAMILIES_DIR if scope == "family" else config.DRAFTS_DIR) / name
-    if kind == "actions" and item_id:
+    if kind == "hooks" and item_id:
         path = base / kind / item_id
     elif kind and agent_id and item_id:
         path = base / kind / agent_id / item_id

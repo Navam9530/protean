@@ -10,10 +10,16 @@ import { useMarketplace } from "./state/marketplace";
 
 export default function App() {
   const editing = useStore((s) => s.draft !== null);
-  const marketplaceOpen = useMarketplace((m) => m.target !== null);
+  const target = useMarketplace((m) => m.target);
+  const closeMarketplace = useMarketplace((m) => m.close);
   const { loaded, loadError, load, source, authOpen } = useProfile();
   const refresh = useStore((s) => s.refresh);
   useEffect(() => { void load(); void refresh(); }, [load, refresh]);
+
+  // The import menu belongs to the screen it was opened from: "import a family" to the home screen, "import under an agent"
+  // to the canvas. When the screen changes under it (a family is opened, or the person goes back), it closes.
+  const marketplaceOpen = target !== null && (target.kind === "agent") === editing;
+  useEffect(() => { if (target && !marketplaceOpen) closeMarketplace(); }, [target, marketplaceOpen, closeMarketplace]); // forget it, so it does not come back
   if (!loaded) return <div className="boot">{loadError ?? "Loading…"}</div>;
   const showAuth = source === null || authOpen;
   return (

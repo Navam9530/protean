@@ -12,10 +12,11 @@ each item: fields (keep the old, take the new, or write your own), and skills or
 with the same id (drop the imported one, or keep both under another id).
 
 The import's hooks (family level, so they do not depend on `parentId` or the mode) are added
-to the draft's. An action folder the draft already has under the same name but with different
-files clashes like a skill: drop the imported one (and its hooks), or keep both under another
-name (its hooks follow). The same event and action twice is kept once, with the env names
-joined.
+to the draft's. A folder a hook runs in (`cwd`) that the draft already has under the same name
+but with different files clashes like a skill: drop the imported one (and its hooks), or keep
+both under another name (its hooks follow). The same event, command and folder twice is kept
+once, with the env names joined. A hook id the draft already uses gets a free one ("notify-2"),
+like an agent's.
 
 Either way, an added agent keeps its id unless the draft already uses it; then it gets a free
 one ("lead-2"), and its prompt, skills and MCP folders follow it.
@@ -33,6 +34,7 @@ from protean.core.errors import (
     NOT_FOUND,
     AppError,
 )
+from protean.family import ignore
 from protean.family.schemas import read_family
 from protean.family.validation import integrity
 from protean.modules.drafts import store
@@ -65,7 +67,9 @@ class _Merge:
     )  # merge mode: the import's root id, which merges into the parent
     # imported id -> the id it gets in the draft, only where the draft already uses the id
     renames: dict[str, str]
-    actions: dict[str, Drop | Alias]  # the user's answers for clashing action folders
+    hook_folders: dict[
+        str, Drop | Alias
+    ]  # the user's answers for clashing hook folders
 
     # Results, filled in while walking the import
     copies: list[tuple[Path, Path]] = field(
@@ -74,9 +78,10 @@ class _Merge:
     added: list[str] = field(default_factory=list)  # ids of agents that were added
     merged: list[str] = field(default_factory=list)  # ids of draft agents merged into
     conflicts: list[AgentConflict] = field(default_factory=list)  # still unanswered
-    action_conflicts: list[str] = field(
-        default_factory=list
-    )  # action folders, unanswered
+    hook_conflicts: list[str] = field(default_factory=list)  # hook folders, unanswered
+    hook_renames: dict[str, str] = field(
+        default_factory=dict
+    )  # imported hook id -> the id it got, when the draft already used it
 
 
 def _agents(root: Any) -> dict[str, dict[str, Any]]:
@@ -99,9 +104,10 @@ def _agents(root: Any) -> dict[str, dict[str, Any]]:
 
 
 def _same_folder(a: Path, b: Path) -> bool:
-    """Whether two folders hold the same files with the same bytes."""
-    names = sorted(p.relative_to(a) for p in a.rglob("*") if p.is_file())
-    if names != sorted(p.relative_to(b) for p in b.rglob("*") if p.is_file()):
+    """Whether two folders hold the same files with the same bytes, not counting what `ignore`
+    leaves out (an install or a cache is no difference)."""
+    names = sorted(p.relative_to(a) for p in ignore.files(a) if p.is_file())
+    if names != sorted(p.relative_to(b) for p in ignore.files(b) if p.is_file()):
         return False
     return all(filecmp.cmp(a / n, b / n, shallow=False) for n in names)
 
@@ -268,66 +274,92 @@ def _place(m: _Merge, new: dict, parent: dict) -> None:
         _place(m, child, here)
 
 
+def _free_id(wanted: str, taken: set[str]) -> str:
+    """`wanted`, or the first free "wanted-2", "wanted-3", ..."""
+    n = 2
+    free = wanted
+    while free in taken:
+        free = f"{wanted}-{n}"
+        n += 1
+    return free
+
+
 def _merge_hooks(m: _Merge, new_hooks: list[dict[str, Any]]) -> None:
-    """Add the import's hooks, and copy the action folders they run."""
+    """Add the import's hooks, and copy the folders they run in."""
     hooks = m.family.get("hooks") or []
-    mine = {h.get("action") for h in hooks if isinstance(h, dict)}
+    mine = {h["cwd"] for h in hooks if isinstance(h, dict) and h.get("cwd")}
     target: dict[
         str, str | None
-    ] = {}  # imported action -> its name here; None: left out
-    for action in dict.fromkeys(h["action"] for h in new_hooks):
-        src = m.import_dir / "actions" / action
-        dst = m.draft_dir / "actions" / action
-        target[action] = action
-        if action not in mine or not dst.is_dir():
+    ] = {}  # imported folder -> its name here; None: left out
+    for cwd in dict.fromkeys(h["cwd"] for h in new_hooks if h.get("cwd")):
+        src = m.import_dir / "hooks" / cwd
+        dst = m.draft_dir / "hooks" / cwd
+        target[cwd] = cwd
+        if cwd not in mine or not dst.is_dir():
             m.copies.append(
                 (src, dst)
             )  # new to the draft, or listed but never uploaded
         elif not _same_folder(src, dst):
-            fix = m.actions.get(action)
+            fix = m.hook_folders.get(cwd)
             if fix is None:
-                m.action_conflicts.append(action)
-                target[action] = None
+                m.hook_conflicts.append(cwd)
+                target[cwd] = None
             elif isinstance(fix, Alias):
                 taken = mine | {t for t in target.values() if t}
-                alias = _alias(fix, taken, "by another action")
-                target[action] = alias
-                m.copies.append((src, m.draft_dir / "actions" / alias))
+                alias = _alias(fix, taken, "by another hook folder")
+                target[cwd] = alias
+                m.copies.append((src, m.draft_dir / "hooks" / alias))
             else:
-                target[action] = None
+                target[cwd] = None
+    ids = {h["id"] for h in hooks if isinstance(h, dict) and h.get("id")}
     for entry in new_hooks:
-        action = target[entry["action"]]
-        if action is None:
-            continue
-        entry = {**entry, "action": action}
+        folder = target[entry["cwd"]] if entry.get("cwd") else None
+        if entry.get("cwd") and folder is None:
+            continue  # its folder is left out, and so is the hook
+        entry = {k: v for k, v in entry.items() if k != "cwd"} | (
+            {"cwd": folder} if folder else {}
+        )
+        key = (entry["event"], entry["action"], entry.get("cwd"))
         twin = next(
             (
                 h
                 for h in hooks
                 if isinstance(h, dict)
-                and (h.get("event"), h.get("action")) == (entry["event"], action)
+                and (h.get("event"), h.get("action"), h.get("cwd")) == key
             ),
             None,
         )
-        if twin is None:
-            hooks.append(entry)
-        elif entry.get("env"):
-            twin["env"] = list(dict.fromkeys([*(twin.get("env") or []), *entry["env"]]))
+        if twin is not None:
+            if entry.get("env"):
+                twin["env"] = list(
+                    dict.fromkeys([*(twin.get("env") or []), *entry["env"]])
+                )
+            continue
+        hook_id = _free_id(entry["id"], ids)
+        if hook_id != entry["id"]:
+            m.hook_renames[entry["id"]] = hook_id
+        ids.add(hook_id)
+        hooks.append({**entry, "id": hook_id})
     if hooks:
         m.family["hooks"] = hooks
 
 
 def hook_warnings(m: _Merge) -> list[str]:
-    """Advice about the hooks in the merged family: an action shared by events, and agent ids
-    that changed (an action may check them)."""
+    """Advice about the hooks in the merged family: a command shared by events, hooks that got
+    another id, and agent ids that changed (a command may check them)."""
     hooks = [h for h in m.family.get("hooks") or [] if isinstance(h, dict)]
-    out = integrity.shared_actions(
-        (h.get("event", ""), h.get("action", "")) for h in hooks
+    out = integrity.shared_commands(
+        (h.get("id", ""), h.get("event", ""), h.get("action", ""), h.get("cwd"))
+        for h in hooks
     )
+    out += [
+        f"The import’s hook “{old}” is now “{new}”: the draft already has a hook with that id."
+        for old, new in m.hook_renames.items()
+    ]
     if hooks and m.renames:
         changed = ", ".join(f"{old} → {new}" for old, new in m.renames.items())
         out.append(
-            f"Agents were renamed ({changed}). A hook action that checks agent ids "
+            f"Agents were renamed ({changed}). A hook command that checks agent ids "
             "may need updating."
         )
     return out
@@ -376,7 +408,7 @@ def plan(
     name: str,
     target: MergeTarget,
     resolutions: dict,
-    actions: dict[str, Drop | Alias],
+    hook_folders: dict[str, Drop | Alias],
 ) -> _Merge:
     """Work out the merge in memory: the new family.json and prompts, the files to copy, what was
     added or merged, and what clashes. Writes nothing, so the preview and the merge share it."""
@@ -399,7 +431,7 @@ def plan(
         agents=agents,
         merge_root=None,
         renames={},
-        actions=actions,
+        hook_folders=hook_folders,
     )
     # The import as plain dicts shaped like the draft's, so the two can be combined directly.
     tree = imported.agents.model_dump(by_alias=True, exclude_none=True, mode="json")

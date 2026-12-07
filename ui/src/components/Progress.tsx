@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { AlertTriangle, Check, Loader2, X } from "lucide-react";
-import type { OnEvent } from "../api";
+import { ApiError, type OnEvent } from "../api";
 import type { Agent } from "../types/family";
+import type { Issue } from "../types/issue";
 
 export interface Stage { id: string; state: "running" | "done" | "warning" | "error"; note?: string }
 export type AgentState = "running" | "ok" | "warning" | "error";
 export interface Run {
   stages: Stage[]; warnings: string[]; error: string | null; running: boolean;
+  issues: Issue[]; // where each problem of the error is, when the backend says
   tree: Agent | null; // the family's agents, once family.json has been read
   agents: Record<string, AgentState>; // per agent, while the agents are checked
   log: { text: string; kind: "" | "warn" | "err" }[];
@@ -29,7 +31,7 @@ const LABELS: Record<string, string> = {
   topics: "Setting topics",
 };
 
-const FRESH: Run = { stages: [], warnings: [], error: null, running: false, tree: null, agents: {}, log: [] };
+const FRESH: Run = { stages: [], warnings: [], error: null, running: false, issues: [], tree: null, agents: {}, log: [] };
 
 /** Progress of a streamed operation. `go` runs it and feeds the events into `run`. */
 export function useRun() {
@@ -56,7 +58,7 @@ export function useRun() {
         const state = data.state === "warning" ? "warning" : data.state;
         return { ...r, agents: { ...r.agents, [data.id]: state }, log: data.message ? log(`${data.id}: ${data.message}`, "err") : r.log };
       }
-      if (event === "action") return data.message ? { ...r, log: log(`${data.id}: ${data.message}`, "err") } : r;
+      if (event === "hook") return data.message ? { ...r, log: log(`${data.id}: ${data.message}`, "err") } : r;
       return r;
     });
   };
@@ -67,7 +69,7 @@ export function useRun() {
       setRun((r) => ({ ...r, running: false }));
       return result;
     } catch (e) {
-      setRun((r) => ({ ...r, running: false, error: (e as Error).message, log: [...r.log, { text: (e as Error).message, kind: "err" }] }));
+      setRun((r) => ({ ...r, running: false, error: (e as Error).message, issues: e instanceof ApiError ? e.issues : [], log: [...r.log, { text: (e as Error).message, kind: "err" }] }));
       return null;
     }
   }

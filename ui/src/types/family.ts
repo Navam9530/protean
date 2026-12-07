@@ -3,6 +3,8 @@ export interface McpEntry {
   id: string;
   managedBy: "harness" | "external";
   transport?: "http" | "stdio"; // not set when external
+  command?: string; // harness only: the program that starts the server, run in its folder
+  args?: string[]; // harness only: its arguments, one each, with no shell
   url?: string; // not set for stdio
   clientHeaders?: string[]; // not set for stdio
   serverEnv?: string[]; // not set when external
@@ -19,11 +21,13 @@ export interface Skill {
   envValues?: Record<string, string>; // UI only: the values are kept in the keys folder, never in family.json
 }
 
-/** Family level: when `event` happens, run the folder actions/<action>/. */
+/** Family level: when `event` happens, run the command `action` (with sh -c). */
 export interface Hook {
+  id: string; // names the hook; its environment variable values are kept under it
   event: string;
-  action: string; // the folder name
-  env?: string[]; // names of the environment variables the action needs
+  action: string; // the command
+  cwd?: string; // the folder hooks/<cwd>/ it runs in and ships with; without one it runs in the family folder
+  env?: string[]; // names of the environment variables the command needs
   envValues?: Record<string, string>; // UI only: the values are kept in the keys folder, never in family.json
 }
 

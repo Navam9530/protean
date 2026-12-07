@@ -22,7 +22,7 @@ from protean.family.folder import (
     replace_folder,
 )
 from protean.family.schemas import read_family
-from protean.family.validation import integrity, workspace
+from protean.family.validation import collect, integrity, workspace
 from protean.family.validation.stream import Checked, validate
 
 
@@ -99,14 +99,17 @@ async def save(name: str, kind: version.Bump) -> AsyncGenerator[Event]:
 
         stage = "keys"
         yield "stage", {"id": stage, "state": "running"}
-        lacking = values.missing("draft", name, read_json(draft / "family.json") or {})
+        lacking = collect.value_issues(
+            "draft", name, read_json(draft / "family.json") or {}
+        )
         if lacking:
+            n = len(lacking)
             raise AppError(
                 422,
                 INVALID_FAMILY,
-                "These values are not set: "
-                + "; ".join(lacking)
-                + ". Set them on the agent’s MCPs or Skills tab or in the family’s Hooks, or remove the names you don’t need.",
+                f"{n} value{' is' if n == 1 else 's are'} not set. Set them where the names "
+                "are listed, or remove the names you don’t need.",
+                [i.dump() for i in lacking],
             )
         yield "stage", {"id": stage, "state": "done"}
 

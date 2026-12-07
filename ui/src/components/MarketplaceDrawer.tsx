@@ -11,6 +11,7 @@ import { Avatar } from "./Sidebar";
 import Dropdown from "./Dropdown";
 import MergeDialog from "./MergeDialog";
 import ImportDialog from "./ImportDialog";
+import ResizeHandle from "./ResizeHandle";
 import { useRun } from "./Progress";
 
 /** What each expected file means. `blocking` ones disable Import, the rest only warn. */
@@ -134,6 +135,7 @@ export default function MarketplaceDrawer() {
   return (
     <>
     <aside className="mp">
+      <ResizeHandle menu="marketplace" edge="left" label="Resize the import menu" />
       <div className="mp-head">
         {picked && <button className="btn ghost icon" title="Back to results" onClick={() => setPicked(null)}><ArrowLeft size={16} /></button>}
         <div className="mp-title">

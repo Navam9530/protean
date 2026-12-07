@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { slugify } from "../state/family";
 import { useProfile } from "../state/profile";
+import Req from "./Req";
 
 export default function NewFamilyDialog({ existing, onCreate, onCancel }: {
   existing: string[]; onCreate: (repo: string) => Promise<void>; onCancel: () => void;
@@ -31,7 +32,7 @@ export default function NewFamilyDialog({ existing, onCreate, onCancel }: {
       <form className="dialog" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); if (ok) void submit(); }}>
         <h3>New family</h3>
         <div className="field" style={{ marginBottom: 8 }}>
-          <label>Family name</label>
+          <label>Family name <Req /></label>
           <input className={`input ${error ? "error" : ""}`} autoFocus value={name} placeholder="Code Review Crew" onChange={(e) => setName(e.target.value)} />
         </div>
         <div className="slug-line">

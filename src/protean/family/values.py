@@ -1,11 +1,12 @@
-"""The values of MCP client headers and server environment variables, and of skill environment
-variables, and of hook action environment variables.
+"""The values of MCP client headers and server environment variables, and of skill and hook
+environment variables.
 
 family.json lists only the names. The values are in keys/<drafts|families>/<family-name>/, in the
 layout of the family folder: `mcps/<agent-id>/<mcp-id>.json` holds
 `{"clientHeaders": {...}, "serverEnv": {...}}` and `skills/<agent-id>/<skill-id>.json` holds
-`{NAME: value, ...}`, as does `actions/<action>.json` (a hook action has no agent). The files are owner-only and outside the family and draft folders, so
-publishing and exporting can never carry them.
+`{NAME: value, ...}`, as does `hooks/<hook-id>.json` (a hook belongs to the family, not to an
+agent). The files are owner-only and outside the family and draft folders, so publishing and
+exporting can never carry them.
 
 A draft and the saved family of the same name each have their own values, so editing a draft
 never changes what the saved family uses. Opening a saved family for editing copies its values
@@ -33,12 +34,12 @@ class McpValues(CamelModel):
 
 
 class Secrets(CamelModel):
-    """Every value of a family: by agent id, then MCP id or skill id; hook actions by action.
-    A skill's or action's values are its environment variables, name -> value."""
+    """Every value of a family: by agent id, then MCP id or skill id; hooks by hook id.
+    A skill's or hook's values are its environment variables, name -> value."""
 
     mcps: dict[str, dict[str, McpValues]] = Field(default_factory=dict)
     skills: dict[str, dict[str, dict[str, str]]] = Field(default_factory=dict)
-    actions: dict[str, dict[str, str]] = Field(default_factory=dict)
+    hooks: dict[str, dict[str, str]] = Field(default_factory=dict)
 
 
 Scope = Literal["draft", "family"]
@@ -46,23 +47,23 @@ McpNames = dict[
     tuple[str, str], tuple[list[str], list[str]]
 ]  # (agent, mcp) -> (headers, env)
 SkillNames = dict[tuple[str, str], list[str]]  # (agent, skill) -> env
-ActionNames = dict[str, list[str]]  # action -> env, joined over every hook that runs it
+HookNames = dict[str, list[str]]  # hook id -> env
 
 
 def _folder(scope: Scope, name: str) -> Path:
     return config.KEYS_DIR / ("drafts" if scope == "draft" else "families") / name
 
 
-def listed(family: dict) -> tuple[McpNames, SkillNames, ActionNames]:
-    """The names family.json lists, for every MCP server, skill and hook action that lists any."""
+def listed(family: dict) -> tuple[McpNames, SkillNames, HookNames]:
+    """The names family.json lists, for every MCP server, skill and hook that lists any."""
     mcps: McpNames = {}
     skills: SkillNames = {}
-    actions: ActionNames = {}
+    hooks: HookNames = {}
     for hook in family.get("hooks") or []:
-        if isinstance(hook, dict):
+        if isinstance(hook, dict) and hook.get("id"):
             names = [n for n in hook.get("env") or [] if n]
-            if names:  # one action in several hooks needs the names of all of them
-                joined = actions.setdefault(hook["action"], [])
+            if names:  # an unfinished draft may repeat an id: keep the names of both
+                joined = hooks.setdefault(hook["id"], [])
                 joined += [n for n in names if n not in joined]
     stack = [family.get("agents")]
     while stack:
@@ -85,7 +86,7 @@ def listed(family: dict) -> tuple[McpNames, SkillNames, ActionNames]:
             if env:
                 skills[(agent["id"], skill["id"])] = env
         stack += agent.get("sub-agents") or []
-    return mcps, skills, actions
+    return mcps, skills, hooks
 
 
 def read(scope: Scope, name: str) -> Secrets:
@@ -101,9 +102,9 @@ def read(scope: Scope, name: str) -> Secrets:
         out.skills.setdefault(path.parent.name, {})[path.stem] = {
             k: v for k, v in data.items() if isinstance(v, str)
         }
-    for path in sorted((root / "actions").glob("*.json")):
+    for path in sorted((root / "hooks").glob("*.json")):
         data = read_json(path) or {}
-        out.actions[path.stem] = {k: v for k, v in data.items() if isinstance(v, str)}
+        out.hooks[path.stem] = {k: v for k, v in data.items() if isinstance(v, str)}
     return out
 
 
@@ -114,10 +115,10 @@ def _given(values: dict[str, str], names: list[str]) -> dict[str, str]:
 
 def write(scope: Scope, name: str, family: dict, secrets: Secrets) -> None:
     """Make the keys folder match `secrets`, for the names `family` lists. Files of removed MCPs,
-    skills, actions and names are deleted."""
+    skills, hooks and names are deleted."""
     root = _folder(scope, name)
     wanted: dict[Path, dict] = {}
-    mcps, skills, actions = listed(family)
+    mcps, skills, hooks = listed(family)
     for (agent_id, mcp_id), (headers, env) in mcps.items():
         given = secrets.mcps.get(agent_id, {}).get(mcp_id, McpValues())
         data = {
@@ -130,13 +131,13 @@ def write(scope: Scope, name: str, family: dict, secrets: Secrets) -> None:
         data = _given(secrets.skills.get(agent_id, {}).get(skill_id, {}), env)
         if data:
             wanted[root / "skills" / agent_id / f"{skill_id}.json"] = data
-    for action, env in actions.items():
-        if data := _given(secrets.actions.get(action, {}), env):
-            wanted[root / "actions" / f"{action}.json"] = data
+    for hook_id, env in hooks.items():
+        if data := _given(secrets.hooks.get(hook_id, {}), env):
+            wanted[root / "hooks" / f"{hook_id}.json"] = data
     for path in [
         *root.glob("mcps/*/*.json"),
         *root.glob("skills/*/*.json"),
-        *root.glob("actions/*.json"),
+        *root.glob("hooks/*.json"),
     ]:
         if path not in wanted:
             path.unlink()
@@ -157,25 +158,37 @@ def _prune(root: Path) -> None:
         root.rmdir()
 
 
-def missing(scope: Scope, name: str, family: dict) -> list[str]:
-    """What a family needs a value for and has none: "agent / MCP id: Name, Name"."""
+Lacking = tuple[
+    Literal["mcp", "skill", "hook"], str | None, str, str, str
+]  # kind, agent id, item id, field, name
+
+
+def lacking(scope: Scope, name: str, family: dict) -> list[Lacking]:
+    """Every name `family` lists that has no value yet, and where it is listed: an MCP server's
+    clientHeaders or serverEnv, a skill's or a hook's env."""
     have = read(scope, name)
-    mcps, skills, actions = listed(family)
-    out = []
+    mcps, skills, hooks = listed(family)
+    out: list[Lacking] = []
     for (agent_id, mcp_id), (headers, env) in mcps.items():
         values = have.mcps.get(agent_id, {}).get(mcp_id, McpValues())
-        lacking = [n for n in headers if not values.client_headers.get(n)]
-        lacking += [n for n in env if not values.server_env.get(n)]
-        if lacking:
-            out.append(f"{agent_id} / MCP {mcp_id}: {', '.join(lacking)}")
+        out += [
+            ("mcp", agent_id, mcp_id, "clientHeaders", n)
+            for n in headers
+            if not values.client_headers.get(n)
+        ]
+        out += [
+            ("mcp", agent_id, mcp_id, "serverEnv", n)
+            for n in env
+            if not values.server_env.get(n)
+        ]
     for (agent_id, skill_id), env in skills.items():
         values = have.skills.get(agent_id, {}).get(skill_id, {})
-        if lacking := [n for n in env if not values.get(n)]:
-            out.append(f"{agent_id} / skill {skill_id}: {', '.join(lacking)}")
-    for action, env in actions.items():
-        values = have.actions.get(action, {})
-        if lacking := [n for n in env if not values.get(n)]:
-            out.append(f"hook action {action}: {', '.join(lacking)}")
+        out += [
+            ("skill", agent_id, skill_id, "env", n) for n in env if not values.get(n)
+        ]
+    for hook_id, env in hooks.items():
+        values = have.hooks.get(hook_id, {})
+        out += [("hook", None, hook_id, "env", n) for n in env if not values.get(n)]
     return out
 
 

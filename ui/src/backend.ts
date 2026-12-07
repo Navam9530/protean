@@ -1,8 +1,9 @@
 /** The drafts and families endpoints, and the translation between the backend's document
  * (family.json + prompts by agent id) and the UI's family (prompt on each agent). */
-import { api, folderForm } from "./api";
+import { api, folderForm, pickable } from "./api";
 import { layout, walk } from "./state/tree";
 import type { Agent, Family } from "./types/family";
+import type { Issue } from "./types/issue";
 
 export interface FamilySummary {
   name: string; description: string; familyVersion: string; updatedAt: number; agentCount: number;
@@ -15,12 +16,12 @@ export interface DraftSummary {
   family: Record<string, any>; chatCount: number; accessedAt: number; size: number;
   editing: boolean; // a saved family of this name exists: these are unsaved changes to it
 }
-export interface Secrets { // by agent id, then MCP id or skill id; actions by action
+export interface Secrets { // by agent id, then MCP id or skill id; hooks by hook id
   mcps: Record<string, Record<string, { clientHeaders: Record<string, string>; serverEnv: Record<string, string> }>>;
   skills: Record<string, Record<string, Record<string, string>>>; // a skill's environment variables
-  actions: Record<string, Record<string, string>>; // a hook action's environment variables
+  hooks: Record<string, Record<string, string>>; // a hook's environment variables
 }
-export interface DraftOut { name: string; updatedAt: number; family: Record<string, any>; prompts: Record<string, string>; secrets: Secrets }
+export interface DraftOut { name: string; updatedAt: number; family: Record<string, any>; prompts: Record<string, string>; secrets: Secrets; issues: Issue[] }
 export type DraftSource =
   | { kind: "blank"; repo: string }
   | { kind: "family"; name: string }
@@ -39,20 +40,34 @@ export const getDraft = (name: string) => api<DraftOut>(`/drafts/${name}`);
 export const getFamily = (name: string) => api<Omit<DraftOut, "updatedAt">>(`/families/${name}`);
 export const discardImport = (importId: string) => api<null>(`/imports/${importId}`, "DELETE").catch(() => null);
 
+/** An autosave answers with the draft's new `updatedAt` and what is wrong, or worth fixing, in it now. */
 export const putDraft = (name: string, f: Family, baseUpdatedAt: number | null) =>
-  api<{ updatedAt: number }>(`/drafts/${name}`, "PUT", { ...toDoc(f), baseUpdatedAt });
+  api<{ updatedAt: number; issues: Issue[] }>(`/drafts/${name}`, "PUT", { ...toDoc(f), baseUpdatedAt });
 
-export const uploadAction = (name: string, action: string, files: File[]) =>
-  api<{ files: number }>(`/drafts/${name}/actions/${action}`, "PUT", folderForm(files));
+/** The issues of the draft as it is on disk: ask after an upload, which changes the folders. */
+export const getIssues = (name: string) => api<Issue[]>(`/drafts/${name}/issues`);
 
-export const uploadItem = (name: string, agentId: string, kind: ItemKind, itemId: string, files: File[]) =>
-  api<{ files: number }>(`/drafts/${name}/agents/${agentId}/${kind}/${itemId}`, "PUT", folderForm(files));
+/** How many files were stored, and how many the picked folder had left out (see `pickable`). */
+export interface Uploaded { files: number; skipped: number }
+
+/** The folder a hook runs in, stored at hooks/<cwd>/. */
+export async function uploadHook(name: string, cwd: string, files: File[]): Promise<Uploaded> {
+  const picked = await pickable(files, "item");
+  const out = await api<{ files: number }>(`/drafts/${name}/hooks/${cwd}`, "PUT", folderForm(picked.files));
+  return { files: out.files, skipped: picked.skipped };
+}
+
+export async function uploadItem(name: string, agentId: string, kind: ItemKind, itemId: string, files: File[]): Promise<Uploaded> {
+  const picked = await pickable(files, "item");
+  const out = await api<{ files: number }>(`/drafts/${name}/agents/${agentId}/${kind}/${itemId}`, "PUT", folderForm(picked.files));
+  return { files: out.files, skipped: picked.skipped };
+}
 
 export function toFamily(out: Omit<DraftOut, "updatedAt">): Family {
   const family = structuredClone(out.family) as unknown as Family;
   family.name = out.name; // the folder's name: not part of family.json
   family.hooks ??= [];
-  for (const h of family.hooks) h.envValues = out.secrets?.actions?.[h.action] ?? {};
+  for (const h of family.hooks) h.envValues = out.secrets?.hooks?.[h.id] ?? {};
   walk(family.agents, (a) => {
     a.prompt = out.prompts[a.id] ?? "";
     a.mcps ??= []; a.skills ??= []; a["sub-agents"] ??= [];
@@ -73,10 +88,11 @@ function toDoc(f: Family): { family: Omit<Family, "name">; prompts: Record<strin
   const family: Partial<Family> = structuredClone(f);
   delete family.name;
   const prompts: Record<string, string> = {};
-  const secrets: Secrets = { mcps: {}, skills: {}, actions: {} };
-  for (const h of family.hooks ?? []) { // values are per action: one action in two hooks shares them
-    if (h.env?.length) secrets.actions[h.action] = { ...secrets.actions[h.action], ...h.envValues };
+  const secrets: Secrets = { mcps: {}, skills: {}, hooks: {} };
+  for (const h of family.hooks ?? []) { // a hook's values are kept under its id
+    if (h.env?.length) secrets.hooks[h.id] = h.envValues ?? {};
     delete h.envValues;
+    if (!h.cwd) delete h.cwd; // no folder chosen
   }
   if (!family.hooks?.length) delete family.hooks; // a family without hooks has no key
   walk(family.agents!, (a: Agent) => {
@@ -90,6 +106,7 @@ function toDoc(f: Family): { family: Omit<Family, "name">; prompts: Record<strin
         (secrets.mcps[a.id] ??= {})[m.id] = { clientHeaders: m.clientHeaderValues ?? {}, serverEnv: m.serverEnvValues ?? {} };
       }
       delete m.clientHeaderValues; delete m.serverEnvValues;
+      if (!m.args?.length) delete m.args;
     }
   });
   return { family: family as Omit<Family, "name">, prompts, secrets };
@@ -99,7 +116,7 @@ function toDoc(f: Family): { family: Omit<Family, "name">; prompts: Record<strin
 /** ---- merging an import into the open draft ---- */
 export type Pick = "old" | "new" | { custom: string };
 export type ItemPick = { drop: true } | { alias: string };
-export type ActionResolutions = Record<string, ItemPick>; // by action folder name
+export type HookResolutions = Record<string, ItemPick>; // by hook folder name (cwd)
 export interface AgentResolution { fields: Record<string, Pick>; skills: Record<string, ItemPick>; mcps: Record<string, ItemPick> }
 export interface AgentConflict {
   agentId: string; importedId: string;
@@ -107,13 +124,13 @@ export interface AgentConflict {
   skills: string[]; mcps: string[];
 }
 export interface MergePreview {
-  added: string[]; merged: string[]; conflicts: AgentConflict[]; actionConflicts: string[]; renamed: Record<string, string>; warnings: string[];
+  added: string[]; merged: string[]; conflicts: AgentConflict[]; hookConflicts: string[]; renamed: Record<string, string>; warnings: string[];
 }
 export type MergeMode = "append" | "merge";
 export const previewMerge = (name: string, importId: string, parentId: string, mode: MergeMode) =>
   api<MergePreview>(`/drafts/${name}/merge/preview`, "POST", { importId, parentId, mode });
-export const mergeImport = (name: string, importId: string, parentId: string, mode: MergeMode, resolutions: Record<string, AgentResolution>, actions: ActionResolutions) =>
-  api<DraftOut>(`/drafts/${name}/merge`, "POST", { importId, parentId, mode, resolutions, actions });
+export const mergeImport = (name: string, importId: string, parentId: string, mode: MergeMode, resolutions: Record<string, AgentResolution>, hooks: HookResolutions) =>
+  api<DraftOut>(`/drafts/${name}/merge`, "POST", { importId, parentId, mode, resolutions, hooks });
 
 /** What the publish form starts from: the saved family's own README and LICENSE kind. */
 export interface FamilyFiles { description: string; readme: string; license: "mit" | "apache-2.0" | "other" | null }
@@ -123,7 +140,7 @@ export const getFamilyFiles = (name: string) => api<FamilyFiles>(`/families/${na
 export const unpublish = (name: string) => api<{ listed: boolean }>(`/families/${name}/publish`, "DELETE");
 export const listAgain = (name: string) => api<{ listed: boolean }>(`/families/${name}/publish/topic`, "POST");
 
-/** A skill or MCP server folder needs kind, agentId and itemId; a hook action needs kind "actions" and itemId. */
-export interface RevealTarget { scope: "family" | "draft"; name: string; kind?: ItemKind | "actions"; agentId?: string; itemId?: string }
+/** A skill or MCP server folder needs kind, agentId and itemId; a hook's folder needs kind "hooks" and itemId (its cwd). */
+export interface RevealTarget { scope: "family" | "draft"; name: string; kind?: ItemKind | "hooks"; agentId?: string; itemId?: string }
 /** Ask the backend to open a folder in the system file manager (a browser page cannot). */
 export const revealFolder = (target: RevealTarget) => api<null>("/reveal", "POST", target);

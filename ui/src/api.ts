@@ -1,6 +1,8 @@
-/** Thin fetch wrapper for the backend. Errors carry the backend's `{error: {code, message}}`. */
+/** Thin fetch wrapper for the backend. Errors carry the backend's `{error: {code, message, issues?}}`. */
+import type { Issue } from "./types/issue";
+
 export class ApiError extends Error {
-  constructor(public code: string, message: string) {
+  constructor(public code: string, message: string, public issues: Issue[] = []) {
     super(message);
   }
 }
@@ -16,7 +18,7 @@ function init(method: string, body?: unknown): RequestInit {
 
 async function failure(res: Response): Promise<ApiError> {
   const body = await res.json().catch(() => null);
-  return new ApiError(body?.error?.code ?? "unknown", body?.error?.message ?? `Request failed (${res.status})`);
+  return new ApiError(body?.error?.code ?? "unknown", body?.error?.message ?? `Request failed (${res.status})`, body?.error?.issues ?? []);
 }
 
 export async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
@@ -64,7 +66,7 @@ export async function stream<T>(path: string, body: unknown, onEvent: OnEvent): 
       const event = /^event: (.*)$/m.exec(frame)?.[1];
       const data = JSON.parse(/^data: (.*)$/m.exec(frame)?.[1] ?? "{}");
       if (event === "done") return data as T; // the server ends the stream itself; cancelling it can hide the body in DevTools
-      if (event === "error") throw new ApiError(data.code ?? "unknown", data.message ?? "Failed.");
+      if (event === "error") throw new ApiError(data.code ?? "unknown", data.message ?? "Failed.", data.issues ?? []);
       if (event) onEvent(event, data);
     }
   }
@@ -76,4 +78,24 @@ export function folderForm(files: FileList | File[], extra: Record<string, strin
   for (const [k, v] of Object.entries(extra)) form.append(k, v);
   for (const f of Array.from(files)) form.append("files", f, f.webkitRelativePath || f.name);
   return form;
+}
+
+/** What a picked folder had left out, in words ("" when nothing was). */
+export const skippedNote = (n: number) =>
+  n === 0 ? "" : `${n} file${n === 1 ? "" : "s"} left out (.gitignore files, node_modules, caches).`;
+
+/**
+ * The files of a picked folder that are worth uploading. The backend decides, so the browser and
+ * the server always leave out the same files: what the folder's .gitignore files list, and
+ * node_modules, caches and the like. Only the paths and the .gitignore texts are sent. `kind` is a
+ * skill, MCP server or hook folder ("item"), or a whole family folder ("family").
+ */
+export async function pickable(files: File[], kind: "item" | "family"): Promise<{ files: File[]; skipped: number }> {
+  const path = (f: File) => f.webkitRelativePath || f.name;
+  const gitignores: Record<string, string> = {};
+  for (const f of files) if (f.name === ".gitignore") gitignores[path(f)] = await f.text();
+  const { keep } = await api<{ keep: string[] }>("/picks/filter", "POST", { kind, paths: files.map(path), gitignores });
+  const wanted = new Set(keep);
+  const kept = files.filter((f) => wanted.has(path(f)));
+  return { files: kept, skipped: files.length - kept.length };
 }

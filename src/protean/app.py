@@ -24,6 +24,7 @@ from protean.modules.drafts.router import router as drafts_router
 from protean.modules.families.router import router as families_router
 from protean.modules.imports.router import router as imports_router
 from protean.modules.marketplace.router import router as marketplace_router
+from protean.modules.picks.router import router as picks_router
 from protean.modules.profile.router import router as profile_router
 from protean.modules.publish.router import router as publish_router
 from protean.modules.reveal.router import router as reveal_router
@@ -71,6 +72,7 @@ def create_app() -> FastAPI:
     api.include_router(families_router)
     api.include_router(publish_router)
     api.include_router(reveal_router)
+    api.include_router(picks_router)
     app.include_router(api)
 
     if (WEB_DIST / "index.html").exists():  # built UI shipped inside the package

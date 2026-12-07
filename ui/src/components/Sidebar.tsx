@@ -2,6 +2,7 @@ import { useState } from "react";
 import { LogOut, Menu, Orbit, PanelLeftClose } from "lucide-react";
 import { useProfile } from "../state/profile";
 import ConfirmDialog from "./ConfirmDialog";
+import ResizeHandle from "./ResizeHandle";
 
 export function Avatar({ name, url, size = 28 }: { name: string; url?: string | null; size?: number }) {
   return url ? (
@@ -26,6 +27,7 @@ export default function Sidebar() {
   };
   return (
     <aside className={`sidebar${collapsed ? " collapsed" : ""}`}>
+      {!collapsed && <ResizeHandle menu="sidebar" edge="right" label="Resize the sidebar" />}
       <div className="sb-brand">
         {collapsed ? (
           <button className="btn ghost icon" title="Open sidebar" aria-label="Open sidebar" onClick={toggle}><Menu size={17} /></button>

@@ -16,6 +16,7 @@ from typing import BinaryIO
 from protean import config
 from protean.core.errors import AppError
 from protean.core.sse import Event
+from protean.family import ignore
 from protean.family.validation import archive, integrity
 from protean.family.validation.stream import Checked, validate
 from protean.integrations.github import availability, read
@@ -57,7 +58,9 @@ async def _unpack(
 ) -> AsyncGenerator[Event]:
     yield "stage", {"id": "extract", "state": "running"}
     folder.mkdir()
-    count = await asyncio.to_thread(archive.store_files, folder, files)
+    count = await asyncio.to_thread(
+        archive.store_files, folder, files, (0, 0), ignore.inside_item
+    )
     yield "stage", {"id": "extract", "state": "done", "note": f"{count} files"}
 
 

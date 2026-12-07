@@ -11,7 +11,7 @@ from pathlib import Path
 from protean.core.errors import INVALID_FAMILY, AppError
 from protean.core.sse import Event
 from protean.family.schemas import Family, read_family, walk_agents
-from protean.family.validation import integrity
+from protean.family.validation import collect, integrity
 
 
 @dataclass
@@ -28,6 +28,7 @@ async def validate(folder: Path, checked: Checked) -> AsyncGenerator[Event]:
     yield "stage", {"id": stage, "state": "running"}
     family = read_family(folder)
     checked.family = family
+    listed = family.model_dump(by_alias=True, exclude_none=True, mode="json")
     warnings = checked.warnings
     for message in integrity.missing_extras(
         integrity.expected_files(integrity.folder_paths(folder))
@@ -65,7 +66,10 @@ async def validate(folder: Path, checked: Checked) -> AsyncGenerator[Event]:
     if missing:
         shown = "; ".join(missing[:8]) + (" …" if len(missing) > 8 else "")
         raise AppError(
-            422, INVALID_FAMILY, f"Files that family.json needs are missing: {shown}"
+            422,
+            INVALID_FAMILY,
+            f"Files that family.json needs are missing: {shown}",
+            [i.dump() for i in collect.file_issues(folder, listed, prompts=True)],
         )
     ignored = integrity.ignored(folder, family)
     for message in ignored:
@@ -79,21 +83,24 @@ async def validate(folder: Path, checked: Checked) -> AsyncGenerator[Event]:
     stage = "hooks"
     yield "stage", {"id": stage, "state": "running"}
     absent = integrity.check_hooks(folder, family)
-    for action in dict.fromkeys(h.action for h in family.hooks):
-        problem = f"actions/{action}/" in absent
-        result = {"id": action, "state": "error" if problem else "ok"}
+    for hook in family.hooks:
+        problem = hook.cwd is not None and f"hooks/{hook.cwd}/" in absent
+        result = {"id": hook.id, "state": "error" if problem else "ok"}
         if problem:
-            result["message"] = f"Missing: actions/{action}/"
-        yield "action", result
+            result["message"] = f"Missing: hooks/{hook.cwd}/"
+        yield "hook", result
     if absent:
         raise AppError(
             422,
             INVALID_FAMILY,
             f"Files that family.json needs are missing: {', '.join(absent[:8])}",
+            [i.dump() for i in collect.file_issues(folder, listed)],
         )
     advice = [
-        *integrity.shared_actions((h.event, h.action) for h in family.hooks),
-        *integrity.ignored_actions(folder, family),
+        *integrity.shared_commands(
+            (h.id, h.event, h.action, h.cwd) for h in family.hooks
+        ),
+        *integrity.ignored_hook_folders(folder, family),
     ]
     for message in advice:
         yield "warning", {"message": message}

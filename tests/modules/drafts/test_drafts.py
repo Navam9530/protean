@@ -41,7 +41,7 @@ def test_a_blank_draft_is_named_after_the_signed_in_owner(client, home) -> None:
     body = r.json()
     assert body["name"] == "me_my-crew"
     assert "name" not in body["family"]  # the name is the folder's, not the file's
-    assert body["family"]["agents"]["id"] == "lead"
+    assert body["family"]["agents"]["id"] == "root"
     assert (home / "drafts" / "me_my-crew" / "family.json").is_file()
     assert client.get("/api/drafts/me_my-crew").json() == body
 
@@ -89,7 +89,13 @@ def test_an_import_with_listed_skill_and_mcp_folders_brings_them_along(
     fam = family()
     fam["agents"]["skills"] = [{"id": "pr-review"}]
     fam["agents"]["mcps"] = [
-        {"id": "files", "managedBy": "harness", "transport": "stdio"},
+        {
+            "id": "files",
+            "managedBy": "harness",
+            "transport": "stdio",
+            "command": "python3",
+            "args": ["server.py"],
+        },
         {"id": "gh", "managedBy": "external", "url": "https://x"},
     ]
     files = good_files(
@@ -170,7 +176,7 @@ def test_listing_shows_drafts_and_whether_they_edit_a_saved_family(
     assert listing[NAME]["editing"] is True and listing[NAME]["agentCount"] == 2
     assert listing[NAME]["familyVersion"] == "0.1.0"
     card = listing["me_fresh"]  # drafts carry the same card fields as saved families
-    assert card["family"]["agents"]["id"] == "lead" and card["chatCount"] == 0
+    assert card["family"]["agents"]["id"] == "root" and card["chatCount"] == 0
     assert card["accessedAt"] == card["updatedAt"]
 
 
@@ -183,7 +189,7 @@ def test_autosave_replaces_family_and_prompts_but_keeps_skill_folders(
     client, home
 ) -> None:
     client.post("/api/drafts", json={"kind": "blank", "repo": "my-crew"})
-    skill = home / "drafts" / "me_my-crew" / "skills" / "lead" / "s" / "SKILL.md"
+    skill = home / "drafts" / "me_my-crew" / "skills" / "root" / "s" / "SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text("keep me")
     body = doc(client)
@@ -191,16 +197,16 @@ def test_autosave_replaces_family_and_prompts_but_keeps_skill_folders(
     body["family"]["familyVersion"] = "1."  # incomplete values are fine in a draft
     r = client.put(
         "/api/drafts/me_my-crew",
-        json={"family": body["family"], "prompts": {"lead": "Hi", "old": "x"}},
+        json={"family": body["family"], "prompts": {"root": "Hi", "old": "x"}},
     )
     assert r.status_code == 200 and r.json()["updatedAt"] > 0
     r = client.put(
         "/api/drafts/me_my-crew",
-        json={"family": body["family"], "prompts": {"lead": "Hello"}},
+        json={"family": body["family"], "prompts": {"root": "Hello"}},
     )
     saved = doc(client)
     assert saved["family"]["agents"]["description"] == "half done"
-    assert saved["prompts"] == {"lead": "Hello"}  # the removed agent's prompt is gone
+    assert saved["prompts"] == {"root": "Hello"}  # the removed agent's prompt is gone
     assert (
         saved["updatedAt"] == r.json()["updatedAt"]
     )  # a read says what the next autosave builds on
@@ -215,7 +221,7 @@ def test_autosave_replaces_family_and_prompts_but_keeps_skill_folders(
         lambda f, p: f["agents"].update(mcps=[{"id": "A B"}]),
         lambda f, p: f["agents"]["sub-agents"].append("nope"),
         lambda f, p: p.update({"../evil": "x"}),
-        lambda f, p: p.update({"lead": 5}),
+        lambda f, p: p.update({"root": 5}),
     ],
 )
 def test_autosave_refuses_anything_that_could_escape_the_folder(
@@ -223,7 +229,7 @@ def test_autosave_refuses_anything_that_could_escape_the_folder(
 ) -> None:
     client.post("/api/drafts", json={"kind": "blank", "repo": "my-crew"})
     body = doc(client)
-    family_doc, prompts = body["family"], {"lead": "x"}
+    family_doc, prompts = body["family"], {"root": "x"}
     change(family_doc, prompts)
     r = client.put(
         "/api/drafts/me_my-crew", json={"family": family_doc, "prompts": prompts}
@@ -239,7 +245,7 @@ def test_autosave_enforces_the_size_limit(client, monkeypatch) -> None:
     body = doc(client)
     r = client.put(
         "/api/drafts/me_my-crew",
-        json={"family": body["family"], "prompts": {"lead": "x" * 5000}},
+        json={"family": body["family"], "prompts": {"root": "x" * 5000}},
     )
     assert (r.status_code, r.json()["error"]["code"]) == (413, "too_large")
 
@@ -279,7 +285,7 @@ def test_autosave_writes_only_what_changed(client, home) -> None:
     before = (folder / "family.json").stat().st_mtime_ns
     again = client.put("/api/drafts/me_my-crew", json=doc).json()["updatedAt"]
     assert again == first and (folder / "family.json").stat().st_mtime_ns == before
-    doc["prompts"]["lead"] = "Now with a prompt."
+    doc["prompts"]["root"] = "Now with a prompt."
     changed = client.put("/api/drafts/me_my-crew", json=doc).json()["updatedAt"]
     assert changed > first  # a prompt-only change still moves updatedAt
 
@@ -288,18 +294,18 @@ def test_a_stale_autosave_is_refused(client, home) -> None:
     client.post("/api/drafts", json={"kind": "blank", "repo": "my-crew"})
     doc = client.get("/api/drafts/me_my-crew").json()
     seen = client.put("/api/drafts/me_my-crew", json=doc).json()["updatedAt"]
-    doc["prompts"]["lead"] = "Typed in tab one."
+    doc["prompts"]["root"] = "Typed in tab one."
     client.put("/api/drafts/me_my-crew", json={**doc, "baseUpdatedAt": seen})
-    doc["prompts"]["lead"] = "Typed in tab two."
+    doc["prompts"]["root"] = "Typed in tab two."
     r = client.put("/api/drafts/me_my-crew", json={**doc, "baseUpdatedAt": seen})
     assert r.status_code == 409 and r.json()["error"]["code"] == "conflict"
-    assert client.get("/api/drafts/me_my-crew").json()["prompts"]["lead"] == (
+    assert client.get("/api/drafts/me_my-crew").json()["prompts"]["root"] == (
         "Typed in tab one."
     )
 
 
 # ---- skill and MCP uploads -------------------------------------------------------------
-ITEM = "/api/drafts/me_my-crew/agents/lead/skills/lint"
+ITEM = "/api/drafts/me_my-crew/agents/root/skills/lint"
 
 
 def upload(client, url: str, files: dict[str, str], top="lint"):
@@ -317,7 +323,7 @@ def draft(client):
 def test_a_skill_folder_is_stored_under_its_agent(client, home, draft) -> None:
     r = upload(client, ITEM, {"SKILL.md": "# Lint", "scripts/run.sh": "echo"})
     assert r.status_code == 200 and r.json() == {"files": 2}
-    base = home / "drafts" / "me_my-crew" / "skills" / "lead" / "lint"
+    base = home / "drafts" / "me_my-crew" / "skills" / "root" / "lint"
     assert (base / "SKILL.md").read_text() == "# Lint"
     assert (base / "scripts" / "run.sh").is_file()
 
@@ -325,7 +331,7 @@ def test_a_skill_folder_is_stored_under_its_agent(client, home, draft) -> None:
 def test_uploading_again_replaces_the_item(client, home, draft) -> None:
     upload(client, ITEM, {"SKILL.md": "old", "old.txt": "x"})
     upload(client, ITEM, {"SKILL.md": "new"})
-    base = home / "drafts" / "me_my-crew" / "skills" / "lead" / "lint"
+    base = home / "drafts" / "me_my-crew" / "skills" / "root" / "lint"
     assert (base / "SKILL.md").read_text() == "new"
     assert not (base / "old.txt").exists()
     assert [p.name for p in base.parent.iterdir()] == ["lint"]  # no temp folder left
@@ -337,13 +343,13 @@ def test_a_skill_needs_skill_md_and_a_failed_upload_keeps_the_old_one(
     upload(client, ITEM, {"SKILL.md": "keep"})
     r = upload(client, ITEM, {"README.md": "no skill file"})
     assert r.status_code == 422 and "SKILL.md" in r.json()["error"]["message"]
-    base = home / "drafts" / "me_my-crew" / "skills" / "lead" / "lint"
+    base = home / "drafts" / "me_my-crew" / "skills" / "root" / "lint"
     assert (base / "SKILL.md").read_text() == "keep"
     assert [p.name for p in base.parent.iterdir()] == ["lint"]
 
 
 def test_an_mcp_folder_needs_files_but_no_particular_one(client, home, draft) -> None:
-    url = "/api/drafts/me_my-crew/agents/lead/mcps/search"
+    url = "/api/drafts/me_my-crew/agents/root/mcps/search"
     assert (
         upload(client, url, {"server.py": "print()"}, top="search").status_code == 200
     )
@@ -358,7 +364,7 @@ def test_upload_paths_and_ids_are_checked(client, home, draft) -> None:
     assert upload(client, bad, {"SKILL.md": "x"}).status_code == 422
     assert (
         upload(
-            client, "/api/drafts/me_nope/agents/lead/skills/lint", {"SKILL.md": "x"}
+            client, "/api/drafts/me_nope/agents/root/skills/lint", {"SKILL.md": "x"}
         ).status_code
         == 404
     )
@@ -391,8 +397,8 @@ def test_removed_items_stay_on_disk_and_do_not_count_against_the_limits(
 ) -> None:
     upload(client, ITEM, {"SKILL.md": "x", "a.txt": "x"})  # unlisted: a removed item
     monkeypatch.setattr(config, "MAX_FILES", 3)  # family.json and two more
-    assert (home / "drafts" / "me_my-crew" / "skills" / "lead" / "lint").is_dir()
-    other = "/api/drafts/me_my-crew/agents/lead/skills/other"
+    assert (home / "drafts" / "me_my-crew" / "skills" / "root" / "lint").is_dir()
+    other = "/api/drafts/me_my-crew/agents/root/skills/other"
     r = upload(client, other, {"SKILL.md": "x", "b.txt": "x"}, "other")
     assert r.status_code == 200  # 1 + 2: the removed item is not counted
 
@@ -413,7 +419,7 @@ def test_removed_items_are_capped_on_disk(client, draft, monkeypatch) -> None:
     monkeypatch.setattr(config, "DRAFT_DISK_FACTOR", 2)  # 2 files may stay on disk
     r = upload(
         client,
-        "/api/drafts/me_my-crew/agents/lead/skills/two",
+        "/api/drafts/me_my-crew/agents/root/skills/two",
         {"SKILL.md": "x"},
         "two",
     )
@@ -427,7 +433,7 @@ def test_an_uploaded_skill_survives_autosave_and_is_copied_when_listed(
     doc = client.get("/api/drafts/me_my-crew").json()
     client.put("/api/drafts/me_my-crew", json=doc)
     assert (
-        home / "drafts" / "me_my-crew" / "skills" / "lead" / "lint" / "SKILL.md"
+        home / "drafts" / "me_my-crew" / "skills" / "root" / "lint" / "SKILL.md"
     ).is_file()
 
 
@@ -451,12 +457,12 @@ MCP = {
 def with_mcp(client, values: dict | None = None, mcp: dict | None = None) -> dict:
     body = client.get("/api/drafts/me_my-crew").json()
     body["family"]["agents"]["mcps"] = [copy.deepcopy(mcp or MCP)]  # tests change it
-    body["secrets"] = {"mcps": {"lead": {"jira": values}}} if values is not None else {}
+    body["secrets"] = {"mcps": {"root": {"jira": values}}} if values is not None else {}
     return body
 
 
 def keys_file(home, scope="drafts"):
-    return home / "keys" / scope / "me_my-crew" / "mcps" / "lead" / "jira.json"
+    return home / "keys" / scope / "me_my-crew" / "mcps" / "root" / "jira.json"
 
 
 def test_values_are_kept_in_the_keys_folder_not_in_family_json(
@@ -472,7 +478,7 @@ def test_values_are_kept_in_the_keys_folder_not_in_family_json(
     assert oct(keys_file(home).stat().st_mode & 0o777) == "0o600"
     assert "s3cret" not in (home / "drafts" / "me_my-crew" / "family.json").read_text()
     again = client.get("/api/drafts/me_my-crew").json()
-    assert again["secrets"]["mcps"]["lead"]["jira"]["clientHeaders"] == {
+    assert again["secrets"]["mcps"]["root"]["jira"]["clientHeaders"] == {
         "Authorization": "Bearer s3cret"
     }
 
@@ -493,7 +499,7 @@ def test_values_follow_a_renamed_mcp_through_the_document(client, home, draft) -
     client.put("/api/drafts/me_my-crew", json=body)
     body["family"]["agents"]["mcps"][0]["id"] = "jira2"
     body["secrets"] = {
-        "mcps": {"lead": {"jira2": {"clientHeaders": {"Authorization": "x"}}}}
+        "mcps": {"root": {"jira2": {"clientHeaders": {"Authorization": "x"}}}}
     }
     r = client.put("/api/drafts/me_my-crew", json=body)
     assert r.status_code == 200, r.text

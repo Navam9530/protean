@@ -16,9 +16,11 @@ from pydantic import (
     Field,
     StrictInt,
     ValidationError,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from protean import config
 from protean.core.errors import INVALID_FAMILY, AppError
@@ -28,6 +30,7 @@ from protean.core.patterns import (
     HEADER_NAME_PATTERN,
     ID_PATTERN,
 )
+from protean.family import issue
 from protean.family.hook_events import EVENT_NAMES
 
 ENV_RULE = "environment variable names use letters, digits and _, and do not start with a digit"
@@ -54,11 +57,26 @@ def _names(names: list[str] | None, pattern: str, rule: str) -> list[str] | None
     return names
 
 
+def _repeated(keys: list) -> list[int]:
+    """The positions of the items whose key appears more than once. An error that names them lets
+    a person (and the UI) see which items it means."""
+    return [i for i, key in enumerate(keys) if keys.count(key) > 1]
+
+
+EXTERNAL_MCP = "external MCP servers cannot set transport, command, args or serverEnv"
+
+
 class McpEntry(_Strict):
     id: str
     managed_by: Literal["harness", "external"] = Field(alias="managedBy")
-    transport: Literal["http", "stdio"] | None = None  # harness only
-    url: str | None = None  # not for stdio
+    transport: Literal["http", "stdio"] | None = Field(
+        default=None, validate_default=True
+    )  # harness only
+    command: str | None = Field(
+        default=None, validate_default=True
+    )  # harness only: the program that starts the server
+    args: list[str] | None = None  # harness only: its arguments, in its folder
+    url: str | None = Field(default=None, validate_default=True)  # not for stdio
     client_headers: list[str] | None = Field(
         default=None, alias="clientHeaders"
     )  # not for stdio
@@ -73,9 +91,58 @@ class McpEntry(_Strict):
     def _id(cls, v: str) -> str:
         return check_id(v)
 
+    # The rules about which fields go with which kind of server are field validators, not one
+    # model validator, so that each error says which field it is about. A field sees the ones
+    # declared before it in `info.data`.
+
+    @field_validator("transport")
+    @classmethod
+    def _transport(cls, v: str | None, info: ValidationInfo) -> str | None:
+        managed = info.data.get("managed_by")
+        if managed == "external" and v is not None:
+            raise ValueError(EXTERNAL_MCP)
+        if managed == "harness" and v is None:
+            raise ValueError("harness-managed MCP servers need a transport")
+        return v
+
+    @field_validator("command")
+    @classmethod
+    def _command(cls, v: str | None, info: ValidationInfo) -> str | None:
+        managed = info.data.get("managed_by")
+        if managed == "external" and v is not None:
+            raise ValueError(EXTERNAL_MCP)
+        if managed == "harness" and not (v or "").strip():
+            raise ValueError("harness-managed MCP servers need a command")
+        return v
+
+    @field_validator("args")
+    @classmethod
+    def _args(cls, v: list[str] | None, info: ValidationInfo) -> list[str] | None:
+        if info.data.get("managed_by") == "external" and v is not None:
+            raise ValueError(EXTERNAL_MCP)
+        return v
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str | None, info: ValidationInfo) -> str | None:
+        managed, transport = info.data.get("managed_by"), info.data.get("transport")
+        if managed == "external" and not v:
+            raise ValueError("external MCP servers need a url")
+        if managed == "harness" and transport == "stdio" and v:
+            raise ValueError("stdio MCP servers cannot set url or clientHeaders")
+        if managed == "harness" and transport == "http" and not v:
+            raise ValueError("http MCP servers need a url")
+        return v
+
     @field_validator("client_headers")
     @classmethod
-    def _headers(cls, v: list[str] | None) -> list[str] | None:
+    def _headers(cls, v: list[str] | None, info: ValidationInfo) -> list[str] | None:
+        if (
+            info.data.get("managed_by") == "harness"
+            and info.data.get("transport") == "stdio"
+            and v is not None
+        ):
+            raise ValueError("stdio MCP servers cannot set url or clientHeaders")
         return _names(
             v,
             HEADER_NAME_PATTERN,
@@ -84,26 +151,10 @@ class McpEntry(_Strict):
 
     @field_validator("server_env")
     @classmethod
-    def _env(cls, v: list[str] | None) -> list[str] | None:
+    def _env(cls, v: list[str] | None, info: ValidationInfo) -> list[str] | None:
+        if info.data.get("managed_by") == "external" and v is not None:
+            raise ValueError(EXTERNAL_MCP)
         return _names(v, ENV_NAME_PATTERN, ENV_RULE)
-
-    @model_validator(mode="after")
-    def _rules(self) -> Self:
-        if self.managed_by == "external":
-            if self.transport or self.server_env is not None:
-                raise ValueError(
-                    "external MCP servers cannot set transport or serverEnv"
-                )
-            if not self.url:
-                raise ValueError("external MCP servers need a url")
-        elif self.transport is None:
-            raise ValueError("harness-managed MCP servers need a transport")
-        elif self.transport == "stdio":
-            if self.url or self.client_headers is not None:
-                raise ValueError("stdio MCP servers cannot set url or clientHeaders")
-        elif not self.url:
-            raise ValueError("http MCP servers need a url")
-        return self
 
 
 class Skill(_Strict):
@@ -125,13 +176,21 @@ class Skill(_Strict):
 
 
 class Hook(_Strict):
-    """A family-level hook: when `event` happens, run the action in actions/<action>/. `env` is
-    the names of the environment variables the action needs (the values are kept in the keys
-    folder, never here)."""
+    """A family-level hook: when `event` happens, run `action`, a shell command (`sh -c`). `cwd`
+    is the folder under hooks/ that the command runs in and that ships with the family; a hook
+    without one runs in the family folder. `env` is the names of the environment variables the
+    command needs (the values are kept in the keys folder, never here), by the hook's id."""
 
+    id: str
     event: str
     action: str
+    cwd: str | None = None
     env: list[str] | None = None
+
+    @field_validator("id", "cwd")
+    @classmethod
+    def _id(cls, v: str | None) -> str | None:
+        return None if v is None else check_id(v)
 
     @field_validator("event")
     @classmethod
@@ -145,7 +204,9 @@ class Hook(_Strict):
     @field_validator("action")
     @classmethod
     def _action(cls, v: str) -> str:
-        return check_id(v)
+        if not v.strip():
+            raise ValueError("must be a command, not empty")
+        return v
 
     @field_validator("env")
     @classmethod
@@ -169,30 +230,36 @@ class Agent(_Strict):
     @field_validator("skills")
     @classmethod
     def _skills(cls, v: list[Skill]) -> list[Skill]:
-        if len({s.id for s in v}) != len(v):
-            raise ValueError("lists the same skill twice")
+        repeated = _repeated([s.id for s in v])
+        if repeated:
+            raise PydanticCustomError(
+                "duplicate", "lists the same skill twice", {"indexes": repeated}
+            )
         return v
 
     @field_validator("mcps")
     @classmethod
     def _mcps(cls, v: list[McpEntry]) -> list[McpEntry]:
-        if len({m.id for m in v}) != len(v):
-            raise ValueError("lists the same MCP server twice")
+        repeated = _repeated([m.id for m in v])
+        if repeated:
+            raise PydanticCustomError(
+                "duplicate", "lists the same MCP server twice", {"indexes": repeated}
+            )
         return v
 
     @field_validator("sub_agents")
     @classmethod
     def _sub_agent_names(cls, v: list[Agent]) -> list[Agent]:
         """A parent calls its sub-agents as tools, so their names must tell them apart."""
-        seen: set[str] = set()
-        for agent in v:
-            key = agent.name.strip().casefold()
-            if key in seen:
-                raise ValueError(
-                    f"two sub-agents are named “{agent.name}”; a parent calls them as "
-                    "tools, so each name must be unique"
-                )
-            seen.add(key)
+        keys = [agent.name.strip().casefold() for agent in v]
+        repeated = _repeated(keys)
+        if repeated:
+            raise PydanticCustomError(
+                "duplicate",
+                "two sub-agents are named “{name}”; a parent calls them as tools, so each "
+                "name must be unique",
+                {"name": v[repeated[0]].name, "indexes": repeated},
+            )
         return v
 
 
@@ -208,8 +275,21 @@ class Family(_Strict):
     @field_validator("hooks")
     @classmethod
     def _hooks(cls, v: list[Hook]) -> list[Hook]:
-        if len({(h.event, h.action) for h in v}) != len(v):
-            raise ValueError("lists the same event and action twice")
+        ids = [h.id for h in v]
+        repeated = _repeated(ids)
+        if repeated:
+            raise PydanticCustomError(
+                "duplicate",
+                "two hooks share the id “{id}”",
+                {"id": ids[repeated[0]], "indexes": repeated},
+            )
+        repeated = _repeated([(h.event, h.action, h.cwd) for h in v])
+        if repeated:
+            raise PydanticCustomError(
+                "duplicate",
+                "lists the same event, command and folder twice",
+                {"indexes": repeated},
+            )
         return v
 
     @field_validator("schema_version")
@@ -251,8 +331,8 @@ def walk_agents(root: Agent) -> Iterator[Agent]:
         yield from walk_agents(child)
 
 
-def _invalid(message: str) -> AppError:
-    return AppError(422, INVALID_FAMILY, message)
+def _invalid(message: str, issues: list[dict] | None = None) -> AppError:
+    return AppError(422, INVALID_FAMILY, message, issues)
 
 
 def read_family(folder: Path) -> Family:
@@ -271,4 +351,5 @@ def read_family(folder: Path) -> Family:
             f"{e['msg'].removeprefix('Value error, ')}"
             for e in exc.errors()[:5]
         ]
-        raise _invalid("family.json is invalid: " + "; ".join(problems)) from exc
+        found = [i.dump() for i in issue.from_error(raw, exc)]
+        raise _invalid("family.json is invalid: " + "; ".join(problems), found) from exc

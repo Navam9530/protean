@@ -3,6 +3,7 @@ from fastapi.responses import StreamingResponse
 
 from protean.core.patterns import ItemId, Name
 from protean.core.sse import sse_response
+from protean.family.issue import Issue
 from protean.identity import profile
 from protean.integrations.github import availability
 from protean.modules.drafts import save, store, uploads
@@ -48,13 +49,20 @@ async def get_draft(name: Name) -> DraftOut:
     return store.read(name)
 
 
+@router.get("/{name}/issues", response_model=list[Issue])
+async def get_issues(name: Name) -> list[Issue]:
+    """What is wrong, or worth fixing, in the draft as it is on disk: errors stop a save, warnings
+    do not. The autosave answers with the same list; ask here after an upload."""
+    return store.issues(name)
+
+
 @router.put("/{name}", response_model=Saved)
 async def save_draft(name: Name, doc: DraftEdit) -> Saved:
     """Autosave the whole draft. Only checks that it is safe to store; it may be incomplete.
 
     409 `conflict` when `baseUpdatedAt` is older than the draft: it was changed elsewhere.
     """
-    return Saved(updated_at=store.write(name, doc))
+    return Saved(updated_at=store.write(name, doc), issues=store.issues(name))
 
 
 @router.delete("/{name}", status_code=204)
@@ -81,17 +89,15 @@ async def upload_item(
     return Uploaded(files=uploads.put(name, agent_id, kind, item_id, named))
 
 
-@router.put("/{name}/actions/{action}", response_model=Uploaded)
-async def upload_action(
-    name: Name, action: ItemId, files: list[UploadFile]
-) -> Uploaded:
-    """Upload a hook action folder (what a hook in family.json runs), replacing an earlier one.
+@router.put("/{name}/hooks/{cwd}", response_model=Uploaded)
+async def upload_hook(name: Name, cwd: ItemId, files: list[UploadFile]) -> Uploaded:
+    """Upload the folder a hook runs in (its `cwd` in family.json), replacing an earlier one.
 
     Multipart like the skill upload; any files, nothing inside is checked. Only writes files:
     the UI lists the hook in family.json through autosave.
     """
     named = [(f.filename or "", f.file) for f in files]
-    return Uploaded(files=uploads.put_action(name, action, named))
+    return Uploaded(files=uploads.put_hook(name, cwd, named))
 
 
 @router.post("/{name}/merge/preview", response_model=MergePreview)

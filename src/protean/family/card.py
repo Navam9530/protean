@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from protean.core.schemas import CamelModel
-from protean.family.validation.safety import kept
+from protean.family.folder import kept
 
 
 class CardFields(CamelModel):
@@ -16,7 +16,7 @@ class CardFields(CamelModel):
     description: str  # the root agent's
     family_version: str
     agent_count: int
-    size: int  # bytes the family keeps when saved
+    size: int  # bytes the family has on disk
     chat_count: int  # phase 2
     updated_at: int  # modified
     accessed_at: int  # phase 2: for now the same as updated_at
@@ -33,12 +33,13 @@ def _count_agents(agents: object) -> int:
 
 
 def _size(folder: Path, family: dict) -> int:
-    """Bytes the family keeps: family.json, prompts, listed skills and MCP folders, LICENSE/README.
+    """Bytes the family has on disk: family.json, prompts, the listed skill, MCP server and hook
+    folders (installs and caches included, though they are never published), LICENSE/README.
     A draft's removed items are not counted: they are dropped when it is saved."""
     files = [
         folder / "family.json",
         *folder.glob("prompts/*.md"),
-        *kept(folder, family),
+        *kept(folder, family, counted=False),
     ]
     return sum(p.stat().st_size for p in files if p.is_file())
 

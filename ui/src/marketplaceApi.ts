@@ -1,4 +1,4 @@
-import { api, folderForm, stream, type OnEvent } from "./api";
+import { api, folderForm, pickable, skippedNote, stream, type OnEvent } from "./api";
 import type { Agent } from "./types/family";
 
 /** What a search result carries. */
@@ -43,5 +43,8 @@ export const getRepoDetail = (owner: string, repo: string, version?: string) =>
 export const importRepo = (owner: string, repo: string, version: string | undefined, on: OnEvent) =>
   stream<ImportedFamily>(`/imports/github/${owner}/${repo}`, version ? { version } : undefined, on);
 /** A family folder from the user's computer that is not on GitHub yet. The backend names it <you>_<folder>. */
-export const importFolder = (files: File[], on: OnEvent) =>
-  stream<ImportedFamily>("/imports/upload", folderForm(files), on);
+export async function importFolder(files: File[], on: OnEvent) {
+  const picked = await pickable(files, "family");
+  if (picked.skipped) on("warning", { message: skippedNote(picked.skipped) });
+  return stream<ImportedFamily>("/imports/upload", folderForm(picked.files), on);
+}

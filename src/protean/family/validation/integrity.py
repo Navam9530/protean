@@ -67,11 +67,12 @@ def check_agent(folder: Path, agent: Agent) -> dict[str, list[str]]:
 
 
 def check_hooks(folder: Path, family: Family) -> list[str]:
-    """Missing action folders ("actions/fmt/"), one per listed action. Nothing inside is checked."""
+    """Missing hook folders ("hooks/fmt/"), one per `cwd` that hooks name. A hook with no `cwd`
+    has no folder to miss. Nothing inside a folder is checked."""
     return [
-        f"actions/{action}/"
-        for action in dict.fromkeys(h.action for h in family.hooks)
-        if not (folder / "actions" / action).is_dir()
+        f"hooks/{cwd}/"
+        for cwd in dict.fromkeys(h.cwd for h in family.hooks if h.cwd)
+        if not (folder / "hooks" / cwd).is_dir()
     ]
 
 
@@ -85,28 +86,40 @@ def missing(folder: Path, family: Family) -> list[str]:
     ] + check_hooks(folder, family)
 
 
-def shared_actions(hooks: Iterable[tuple[str, str]]) -> list[str]:
-    """Advice for an action folder that runs for more than one event, from (event, action) pairs.
-    Only a warning: the family is still valid."""
-    events: dict[str, list[str]] = {}
-    for event, action in hooks:
-        events.setdefault(action, []).append(event)
-    return [
-        f"Action “{action}” runs for {len(names)} events ({', '.join(names)}). "
-        "Keep one event’s logic in each action folder: split it into separate folders."
-        for action, names in events.items()
-        if len(names) > 1
-    ]
+def shared_groups(
+    hooks: Iterable[tuple[str, str, str, str | None]],
+) -> list[list[tuple[str, str]]]:
+    """The hooks that run the same command (in the same folder) for more than one event, from the
+    (id, event, action, cwd) of each hook: one list of (id, event) per command."""
+    runs: dict[tuple[str, str | None], list[tuple[str, str]]] = {}
+    for hook_id, event, action, cwd in hooks:
+        runs.setdefault((action, cwd), []).append((hook_id, event))
+    return [g for g in runs.values() if len({event for _, event in g}) > 1]
 
 
-def ignored_actions(folder: Path, family: Family) -> list[str]:
-    """Warnings for action folders that no hook runs. They are left out when saving."""
-    if not (folder / "actions").is_dir():
+def shared_commands(hooks: Iterable[tuple[str, str, str, str | None]]) -> list[str]:
+    """Advice for a command that several hooks run, for more than one event, from the (id, event,
+    action, cwd) of each hook. Only a warning: the family is still valid."""
+    out = []
+    for group in shared_groups(hooks):
+        events = sorted({event for _, event in group})
+        ids = ", ".join(f"“{hook_id}”" for hook_id, _ in group)
+        out.append(
+            f"Hooks {ids} run the same command for {len(events)} events "
+            f"({', '.join(events)}). It gets a different event each time: check "
+            "the event in its input, or give each event its own command."
+        )
+    return out
+
+
+def ignored_hook_folders(folder: Path, family: Family) -> list[str]:
+    """Warnings for hook folders that no hook runs in. They are left out when saving."""
+    if not (folder / "hooks").is_dir():
         return []
-    listed = {h.action for h in family.hooks}
+    listed = {h.cwd for h in family.hooks if h.cwd}
     return [
-        f"Ignored, not listed in family.json: actions/{d.name}/"
-        for d in sorted((folder / "actions").iterdir())
+        f"Ignored, not listed in family.json: hooks/{d.name}/"
+        for d in sorted((folder / "hooks").iterdir())
         if d.name not in listed
     ]
 

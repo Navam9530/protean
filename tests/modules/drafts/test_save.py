@@ -253,7 +253,18 @@ def test_save_refuses_names_that_have_no_value(client, home) -> None:
     events = save(client)
     event, data = events[-1]
     assert event == "error" and data["code"] == "invalid_family"
-    assert "lead / MCP jira: Authorization" in data["message"]
+    assert "1 value is not set" in data["message"]
+    assert data["issues"] == [
+        {
+            "severity": "error",
+            "message": "Authorization needs a value.",
+            "kind": "mcp",
+            "agentId": "lead",
+            "itemId": "jira",
+            "field": "clientHeaders",
+            "name": "Authorization",
+        }
+    ]
     assert (home / "drafts" / NAME).is_dir()  # the draft is kept
 
 
@@ -383,7 +394,18 @@ def test_skill_values_are_kept_flat_in_the_keys_folder(client, home) -> None:
 def test_save_refuses_a_skill_variable_that_has_no_value(client, home) -> None:
     draft_with_skill_env(client, home, None)
     event, data = save(client)[-1]
-    assert event == "error" and "lead / skill lint: GITHUB_TOKEN" in data["message"]
+    assert event == "error" and "1 value is not set" in data["message"]
+    assert data["issues"] == [
+        {
+            "severity": "error",
+            "message": "GITHUB_TOKEN needs a value.",
+            "kind": "skill",
+            "agentId": "lead",
+            "itemId": "lint",
+            "field": "env",
+            "name": "GITHUB_TOKEN",
+        }
+    ]
 
 
 def test_a_saved_skills_values_follow_the_family(client, home) -> None:

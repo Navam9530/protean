@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, ChevronDown, ChevronUp, Loader2, X } from "lucide-react";
-import { NODE_H, NODE_W, layout, walk } from "../state/tree";
+import { NODE_H, NODE_W, fit, layout, walk } from "../state/tree";
 import type { Agent } from "../types/family";
 import { type AgentState, type Run } from "./Progress";
 
@@ -11,14 +11,18 @@ const STEPS = [
   { id: "agents", label: "Agents" },
 ];
 
-/** The agents as they are checked: the tree appears when family.json is read, and each agent turns green, amber or red. */
-function Tree({ root, states }: { root: Agent; states: Record<string, AgentState> }) {
+/** The agents as they are checked: the tree appears when family.json is read, and each agent turns green, amber or red.
+ * All of it always shows: it is scaled to the part of the canvas the dock does not cover (`bottom` px), and fitted
+ * again when the window or the dock changes size. */
+function Tree({ root, states, bottom }: { root: Agent; states: Record<string, AgentState>; bottom: number }) {
   const box = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 800, h: 300 });
+  const [size, setSize] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const watch = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    measure(); // before the first paint, so the tree is never drawn at a guessed size
+    const watch = new ResizeObserver(measure);
     watch.observe(el);
     return () => watch.disconnect();
   }, []);
@@ -37,22 +41,24 @@ function Tree({ root, states }: { root: Agent; states: Record<string, AgentState
     const shifted = edges.map(([p, c]) => [{ ...p.position, y: p.position.y - minY }, { ...c.position, y: c.position.y - minY }] as const);
     return { nodes, edges: shifted, width: maxX + NODE_W, height: maxY - minY + NODE_H };
   }, [root]);
-  const scale = Math.min(1, (size.w - 48) / width, (size.h - 48) / height);
+  const { scale, x, y } = fit(size, { w: width, h: height }, bottom);
   return (
     <div className="imp-canvas" ref={box}>
-      <div className="imp-world" style={{ width, height, transform: `translate(-50%, -50%) scale(${scale})` }}>
-        <svg width={width} height={height}>
-          {edges.map(([p, c], i) => (
-            <path key={i} d={`M${p.x + NODE_W},${p.y + NODE_H / 2} C${p.x + NODE_W + 60},${p.y + NODE_H / 2} ${c.x - 60},${c.y + NODE_H / 2} ${c.x},${c.y + NODE_H / 2}`} />
+      {size.w > 0 && ( // drawn once measured, so only later re-fits animate
+        <div className="imp-world" style={{ width, height, transform: `translate(${x}px, ${y}px) scale(${scale})` }}>
+          <svg width={width} height={height}>
+            {edges.map(([p, c], i) => (
+              <path key={i} d={`M${p.x + NODE_W},${p.y + NODE_H / 2} C${p.x + NODE_W + 60},${p.y + NODE_H / 2} ${c.x - 60},${c.y + NODE_H / 2} ${c.x},${c.y + NODE_H / 2}`} />
+            ))}
+          </svg>
+          {nodes.map((n) => (
+            <div key={n.id} className={`imp-node ${states[n.id] ?? "wait"}`} style={{ left: n.x, top: n.y, width: NODE_W, height: NODE_H }}>
+              <b>{n.name}</b><span>{n.id}</span>
+              <i>{states[n.id] === "running" ? <Loader2 size={13} className="spin" /> : states[n.id] === "error" ? <X size={13} /> : states[n.id] === "warning" ? <AlertTriangle size={13} /> : states[n.id] === "ok" ? <Check size={13} /> : null}</i>
+            </div>
           ))}
-        </svg>
-        {nodes.map((n) => (
-          <div key={n.id} className={`imp-node ${states[n.id] ?? "wait"}`} style={{ left: n.x, top: n.y, width: NODE_W, height: NODE_H }}>
-            <b>{n.name}</b><span>{n.id}</span>
-            <i>{states[n.id] === "running" ? <Loader2 size={13} className="spin" /> : states[n.id] === "error" ? <X size={13} /> : states[n.id] === "warning" ? <AlertTriangle size={13} /> : states[n.id] === "ok" ? <Check size={13} /> : null}</i>
-          </div>
-        ))}
-      </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -63,6 +69,17 @@ export default function ImportDialog({ title, run, done, actionError, actions, o
   title: string; run: Run; done: boolean; actionError: string | null; actions: ReactNode; onClose: () => void;
 }) {
   const [details, setDetails] = useState(false);
+  const dock = useRef<HTMLDivElement>(null);
+  const [bottom, setBottom] = useState(0); // what the dock covers at the bottom of the canvas: its height and its gap to the edge
+  useLayoutEffect(() => {
+    const el = dock.current;
+    if (!el) return;
+    const measure = () => setBottom(el.offsetHeight + (parseFloat(getComputedStyle(el).bottom) || 0));
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
   const failed = run.error !== null;
   const finished = done || failed;
   return (
@@ -73,8 +90,8 @@ export default function ImportDialog({ title, run, done, actionError, actions, o
           <button className="btn ghost icon" title="Close" disabled={!finished} onClick={onClose}><X size={16} /></button>
         </div>
         <div className="imp-main">
-          {run.tree ? <Tree root={run.tree} states={run.agents} /> : <div className="imp-canvas empty">{failed ? "Nothing to show." : "The agents appear once family.json is read…"}</div>}
-          <div className="imp-dock">
+          {run.tree ? <Tree root={run.tree} states={run.agents} bottom={bottom} /> : <div className="imp-canvas empty">{failed ? "Nothing to show." : "The agents appear once family.json is read…"}</div>}
+          <div className="imp-dock" ref={dock}>
             <div className="steps">
               {STEPS.map((s) => {
                 const st = run.stages.find((x) => x.id === s.id);

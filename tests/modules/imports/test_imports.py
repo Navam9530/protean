@@ -193,7 +193,13 @@ def test_import_rejects_missing_prompt_skill_and_mcp_folders(client) -> None:
     fam = family()
     fam["agents"]["skills"] = [{"id": "pr-review"}]
     fam["agents"]["mcps"] = [
-        {"id": "files", "managedBy": "harness", "transport": "stdio"}
+        {
+            "id": "files",
+            "managedBy": "harness",
+            "transport": "stdio",
+            "command": "python3",
+            "args": ["server.py"],
+        }
     ]
     files: dict[str, str | bytes] = {
         "family.json": json.dumps(fam),
@@ -292,7 +298,13 @@ def test_import_accepts_present_skill_and_mcp_folders(client) -> None:
     fam = family()
     fam["agents"]["skills"] = [{"id": "pr-review"}]
     fam["agents"]["mcps"] = [
-        {"id": "files", "managedBy": "harness", "transport": "stdio"}
+        {
+            "id": "files",
+            "managedBy": "harness",
+            "transport": "stdio",
+            "command": "python3",
+            "args": ["server.py"],
+        }
     ]
     files = good_files(
         **{"skills/lead/pr-review/SKILL.md": "s", "mcps/lead/files/server.py": "m"}
@@ -378,15 +390,55 @@ def test_import_rejects_a_bad_agent_id(client) -> None:
         ),
         ({"id": "a", "managedBy": "harness"}, "need a transport"),
         (
+            {"id": "a", "managedBy": "harness", "transport": "stdio"},
+            "need a command",
+        ),
+        (
             {
                 "id": "a",
                 "managedBy": "harness",
                 "transport": "stdio",
+                "command": "  ",
+            },
+            "need a command",
+        ),
+        (
+            {
+                "id": "a",
+                "managedBy": "harness",
+                "transport": "stdio",
+                "command": "node",
                 "url": "http://x",
             },
             "cannot set url",
         ),
-        ({"id": "a", "managedBy": "harness", "transport": "http"}, "need a url"),
+        (
+            {
+                "id": "a",
+                "managedBy": "harness",
+                "transport": "http",
+                "command": "node",
+            },
+            "need a url",
+        ),
+        (
+            {
+                "id": "a",
+                "managedBy": "external",
+                "url": "https://x",
+                "command": "node",
+            },
+            "cannot set transport, command, args",
+        ),
+        (
+            {
+                "id": "a",
+                "managedBy": "external",
+                "url": "https://x",
+                "args": ["x"],
+            },
+            "cannot set transport, command, args",
+        ),
     ],
 )
 def test_import_rejects_mcp_rule_violations(client, mcp, message) -> None:

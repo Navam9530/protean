@@ -1,5 +1,5 @@
-"""Skills, MCP servers and hook actions uploaded into a draft: one folder per item, at
-drafts/<name>/<skills|mcps>/<agent-id>/<item-id>/ and drafts/<name>/actions/<action>/.
+"""Skills, MCP servers and hook folders uploaded into a draft: one folder per item, at
+drafts/<name>/<skills|mcps>/<agent-id>/<item-id>/ and drafts/<name>/hooks/<cwd>/.
 
 Protean does not help write them; the user uploads a finished folder. An upload only writes
 files. Listing the item in family.json is the UI's autosave, so a folder can exist for an item
@@ -14,8 +14,9 @@ from typing import BinaryIO
 from protean import config
 from protean.core.errors import INVALID_DRAFT, NOT_FOUND, TOO_LARGE, AppError
 from protean.core.storage import read_json
-from protean.family.folder import Kind
-from protean.family.validation import archive, safety
+from protean.family import ignore
+from protean.family.folder import Kind, kept
+from protean.family.validation import archive
 
 
 def _draft(name: str) -> Path:
@@ -26,10 +27,11 @@ def _draft(name: str) -> Path:
 
 
 def _check_disk_cap(folder: Path, dest: Path) -> None:
-    """Removed items stay in the draft until it is saved, so bound everything on disk."""
+    """Removed items stay in the draft until it is saved, so bound everything on disk (what is
+    left out of an item, like an install, does not count: it is never kept)."""
     every = [
         p
-        for p in folder.rglob("*")
+        for p in ignore.files(folder, ignore.inside_item)
         if p.is_file() and not p.is_relative_to(dest) and not p.name.startswith(".")
     ]
     cap = config.DRAFT_DISK_FACTOR
@@ -55,10 +57,10 @@ def put(
     return _store(name, f"{kind}/{agent_id}/{item_id}", files, kind == "skills")
 
 
-def put_action(name: str, action: str, files: list[tuple[str, BinaryIO]]) -> int:
-    """Store the uploaded folder as a hook action, replacing any earlier one. Nothing inside is
-    checked. Returns the file count."""
-    return _store(name, f"actions/{action}", files, False)
+def put_hook(name: str, cwd: str, files: list[tuple[str, BinaryIO]]) -> int:
+    """Store the uploaded folder as the one a hook runs in, replacing any earlier one. Nothing
+    inside is checked. Returns the file count."""
+    return _store(name, f"hooks/{cwd}", files, False)
 
 
 def _store(
@@ -73,7 +75,7 @@ def _store(
     others = [
         p
         for p in [
-            *safety.kept(folder, read_json(folder / "family.json") or {}),
+            *kept(folder, read_json(folder / "family.json") or {}),
             *documents,
         ]
         if p.is_file() and not p.is_relative_to(dest)

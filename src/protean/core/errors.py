@@ -1,4 +1,5 @@
-"""One error shape for the whole API: {"error": {"code": ..., "message": ...}}."""
+"""One error shape for the whole API: {"error": {"code": ..., "message": ...}}, plus `issues` (a
+list of where each problem is) when an error comes from checking a family."""
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -29,23 +30,35 @@ INTERNAL = "internal_error"
 
 
 class AppError(Exception):
-    def __init__(self, status_code: int, code: str, message: str) -> None:
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        issues: list[dict] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
+        self.issues = (
+            issues  # where each problem is (see family/issue.py), when there is a list
+        )
 
 
-def error_response(status_code: int, code: str, message: str) -> JSONResponse:
-    return JSONResponse(
-        status_code=status_code, content={"error": {"code": code, "message": message}}
-    )
+def error_response(
+    status_code: int, code: str, message: str, issues: list[dict] | None = None
+) -> JSONResponse:
+    error: dict = {"code": code, "message": message}
+    if issues:
+        error["issues"] = issues
+    return JSONResponse(status_code=status_code, content={"error": error})
 
 
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _handle(_: Request, exc: AppError) -> JSONResponse:
-        return error_response(exc.status_code, exc.code, exc.message)
+        return error_response(exc.status_code, exc.code, exc.message, exc.issues)
 
     @app.exception_handler(RequestValidationError)
     async def _handle_request(_: Request, exc: RequestValidationError) -> JSONResponse:

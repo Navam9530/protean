@@ -36,7 +36,7 @@ async def publish(name: str, req: PublishRequest) -> AsyncGenerator[Event]:
     try:
         yield running("check")
         family = preflight.check(name, folder)
-        files = preflight.family_files(folder)
+        files = preflight.family_files(folder, family)
         yield "stage", {"id": "check", "state": "done", "note": f"{len(files)} files"}
 
         owner, repo_name = name.split("_", 1)

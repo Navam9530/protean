@@ -9,6 +9,7 @@ from protean.core.storage import read_json
 from protean.family import published, values
 from protean.family.card import card_fields
 from protean.family.folder import read_prompts
+from protean.family.validation.collect import collect
 from protean.modules.families.schemas import FamilyOut, FamilySummary
 
 
@@ -35,11 +36,13 @@ def read(name: str) -> FamilyOut:
     family = read_json(folder / "family.json")
     if family is None:
         raise AppError(404, NOT_FOUND, f"There is no family named “{name}”.")
+    prompts = read_prompts(folder)
     return FamilyOut(
         name=name,
         family=family,
-        prompts=read_prompts(folder),
+        prompts=prompts,
         secrets=values.read("family", name),
+        issues=collect(folder, family, prompts, "family", name),
     )
 
 

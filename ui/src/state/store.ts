@@ -3,6 +3,7 @@ import { ApiError } from "../api";
 import * as backend from "../backend";
 import type { DraftOut, DraftSummary, FamilySummary } from "../backend";
 import type { Agent, Family, Hook } from "../types/family";
+import type { Issue } from "../types/issue";
 import { findAgent, inSubtree, layout, uniqueId, newAgent, walk } from "./tree";
 
 const AUTOSAVE_MS = 1500;
@@ -26,6 +27,10 @@ interface State {
   autosave: AutosaveState;
   autosaveError: string | null;
   selectedId: string | null;
+  /** What is wrong, or worth fixing, in the draft, from the backend: the canvas and the panels show it. */
+  issues: Issue[];
+  /** Where a click on an issue took the person: the panels open that tab and item. `n` makes a second click count. */
+  focus: (Issue & { n: number }) | null;
   canUndo: boolean;
   canRedo: boolean;
   refresh: () => Promise<void>;
@@ -48,6 +53,9 @@ interface State {
   /** Send pending edits now. False when they could not be saved. */
   flush: () => Promise<boolean>;
   select: (id: string | null) => void;
+  setFocus: (issue: Issue | null) => void;
+  /** Ask the backend for the draft's issues again (after an upload, which changes its folders). */
+  refreshIssues: () => Promise<void>;
   addChild: (parentId: string) => void;
   updateAgent: (id: string, p: Partial<Agent>) => void;
   updateHooks: (hooks: Hook[]) => void;
@@ -60,7 +68,7 @@ interface State {
 let timer: ReturnType<typeof setTimeout> | undefined;
 let sending: Promise<void> | null = null;
 let creating: Promise<void> | null = null;
-// Undo history: whole-draft snapshots. Skill, MCP and action folders are not in them: a removed item only
+// Undo history: whole-draft snapshots. Skill, MCP and hook folders are not in them: a removed item only
 // loses its listing, its folder stays in the draft until save, so undo can list it again.
 let past: Family[] = [];
 let future: Family[] = [];
@@ -70,12 +78,13 @@ let lastAt = 0;
 export const useStore = create<State>()((set, get) => {
   const fail = (e: unknown) => set({ listError: (e as Error).message });
 
-  function changed(d: Family) {
+  /** `soon`: save right away (a change of shape, not typing), so its issues show at once. */
+  function changed(d: Family, soon = false) {
     const s = get();
     set({ draft: d, dirty: true, autosave: s.autosave === "conflict" ? "conflict" : "idle", canUndo: past.length > 0, canRedo: future.length > 0 });
     if (s.selectedId && !findAgent(d.agents, s.selectedId)) set({ selectedId: null });
     clearTimeout(timer);
-    timer = setTimeout(() => void get().flush(), AUTOSAVE_MS);
+    timer = setTimeout(() => void get().flush(), soon ? 0 : AUTOSAVE_MS);
   }
 
   /** Remember the draft for undo, unless this edit continues the previous one (`key`, e.g. typing). */
@@ -98,7 +107,7 @@ export const useStore = create<State>()((set, get) => {
     fn(d.agents, d);
     layout(d.agents);
     remember(s, key);
-    changed(d);
+    changed(d, key === undefined);
   }
 
   /** Move to the previous (undo) or next (redo) draft in the history. */
@@ -127,10 +136,10 @@ export const useStore = create<State>()((set, get) => {
       await materialize();
       const { draft, baseUpdatedAt } = get();
       if (!draft) return;
-      const { updatedAt } = await backend.putDraft(draft.name, draft, baseUpdatedAt);
+      const { updatedAt, issues } = await backend.putDraft(draft.name, draft, baseUpdatedAt);
       set((s) => s.draft === draft
-        ? { baseUpdatedAt: updatedAt, dirty: false, autosave: "saved", autosaveError: null }
-        : { baseUpdatedAt: updatedAt, autosave: "idle" }); // edited meanwhile: the next send follows
+        ? { baseUpdatedAt: updatedAt, issues, dirty: false, autosave: "saved", autosaveError: null }
+        : { baseUpdatedAt: updatedAt, issues, autosave: "idle" }); // edited meanwhile: the next send follows
     } catch (e) {
       const conflict = e instanceof ApiError && e.code === "conflict";
       set({ autosave: conflict ? "conflict" : "error", autosaveError: (e as Error).message });
@@ -141,7 +150,7 @@ export const useStore = create<State>()((set, get) => {
   async function show(out: Omit<DraftOut, "updatedAt"> & { updatedAt?: number }, keepHistory = false) {
     clearTimeout(timer);
     if (!keepHistory) forget();
-    set({ draft: backend.toFamily(out), materialized: out.updatedAt !== undefined, baseUpdatedAt: out.updatedAt ?? null, dirty: false, autosave: "saved", autosaveError: null, selectedId: null });
+    set({ draft: backend.toFamily(out), materialized: out.updatedAt !== undefined, baseUpdatedAt: out.updatedAt ?? null, dirty: false, autosave: "saved", autosaveError: null, selectedId: null, issues: out.issues ?? [], focus: null });
   }
 
   return {
@@ -155,6 +164,8 @@ export const useStore = create<State>()((set, get) => {
     autosave: "saved",
     autosaveError: null,
     selectedId: null,
+    issues: [],
+    focus: null,
     canUndo: false,
     canRedo: false,
 
@@ -201,14 +212,20 @@ export const useStore = create<State>()((set, get) => {
     close: async () => {
       const ok = await get().flush();
       forget();
-      set({ draft: null, dirty: false, selectedId: null, autosave: "saved" });
+      set({ draft: null, dirty: false, selectedId: null, autosave: "saved", issues: [], focus: null });
       void get().refresh();
       return ok;
     },
     removeFamily: async (name) => { await backend.deleteFamily(name); await get().refresh(); },
     removeDraft: async (name) => { await backend.deleteDraft(name); await get().refresh(); },
 
-    select: (id) => set({ selectedId: id }),
+    select: (id) => set({ selectedId: id, focus: null }), // a click elsewhere forgets "go to this problem"
+    setFocus: (issue) => set((s) => ({ focus: issue ? { ...issue, n: (s.focus?.n ?? 0) + 1 } : null })),
+    refreshIssues: async () => {
+      const { draft, materialized } = get();
+      if (!draft || !materialized || !(await get().flush())) return;
+      try { set({ issues: await backend.getIssues(draft.name) }); } catch { /* the next autosave brings them */ }
+    },
     addChild: (parentId) => {
       let newId = "";
       edit((root) => {
@@ -217,7 +234,7 @@ export const useStore = create<State>()((set, get) => {
         newId = uniqueId(root, "agent");
         parent["sub-agents"].push(newAgent(newId, newId));
       });
-      if (newId) set({ selectedId: newId });
+      if (newId) set({ selectedId: newId, focus: null });
     },
     updateAgent: (id, p) => edit((root) => { const a = findAgent(root, id); if (a) Object.assign(a, p); }, `${id}:${Object.keys(p).join(",")}`),
     updateHooks: (hooks) => edit((_root, family) => { family.hooks = hooks; }, "hooks"),

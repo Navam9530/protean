@@ -12,6 +12,7 @@ from protean.core.patterns import (
 )
 from protean.core.schemas import CamelModel
 from protean.family.card import CardFields
+from protean.family.issue import Issue
 from protean.family.values import Secrets
 from protean.family.version import Bump
 
@@ -67,10 +68,14 @@ class DraftOut(DraftDoc):
     name: str
     updated_at: int  # send it back as `baseUpdatedAt` with the next autosave
     secrets: Secrets = Field(default_factory=Secrets)
+    issues: list[Issue] = Field(
+        default_factory=list
+    )  # what is wrong, or worth fixing, and where
 
 
 class Saved(CamelModel):
     updated_at: int  # ms since the epoch
+    issues: list[Issue] = Field(default_factory=list)  # the draft as it is now
 
 
 class DraftSummary(CardFields):
