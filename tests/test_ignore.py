@@ -142,8 +142,9 @@ def test_honor_decides_which_gitignore_files_are_read(tmp_path) -> None:
     [
         ("", False),
         ("hooks", False),
-        ("hooks/notify", True),
-        ("hooks/notify/lib", True),
+        ("hooks/lead", False),
+        ("hooks/lead/notify", True),
+        ("hooks/lead/notify/lib", True),
         ("skills", False),
         ("skills/lead", False),
         ("skills/lead/summarize", True),
@@ -225,9 +226,9 @@ RICH = {
 def test_keep_agrees_with_files_on_the_same_tree(tmp_path, honor) -> None:
     files = {
         **RICH,
-        "hooks/n/.gitignore": "*.out\n",
-        "hooks/n/a.out": "",
-        "hooks/n/a.py": "",
+        "hooks/lead/n/.gitignore": "*.out\n",
+        "hooks/lead/n/a.out": "",
+        "hooks/lead/n/a.py": "",
     }
     files |= {"hooks/.gitignore": "*.py\n", "skills/s/.gitignore": "x\n"}
     tree(tmp_path, files)

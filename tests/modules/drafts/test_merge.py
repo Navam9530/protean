@@ -83,7 +83,6 @@ def test_a_new_agent_joins_under_the_parent_with_its_prompt(client, home) -> Non
         "added": ["helper"],
         "merged": [],
         "conflicts": [],
-        "hookConflicts": [],
         "renamed": {},
         "warnings": [],
     }

@@ -44,18 +44,19 @@ def check_draft(
                 f"{agent_id}.skills",
             )
         for mcp in agent.get("mcps") or []:
-            _check_id(
-                mcp.get("id") if isinstance(mcp, dict) else None, f"{agent_id}.mcps"
-            )
+            mcp = mcp if isinstance(mcp, dict) else {}
+            _check_id(mcp.get("id"), f"{agent_id}.mcps")
+            if mcp.get("cwd"):  # the folder a server runs in becomes a folder name
+                _check_id(mcp["cwd"], f"{agent_id}.mcps.cwd")
+        hooks = agent.get("hooks") or []
+        if not isinstance(hooks, list):
+            raise _bad(f"{agent_id}.hooks: must be a list.")
+        for hook in hooks:
+            hook = hook if isinstance(hook, dict) else {}
+            _check_id(hook.get("id"), f"{agent_id}.hooks")
+            if hook.get("cwd"):  # the folder a hook runs in becomes a folder name
+                _check_id(hook["cwd"], f"{agent_id}.hooks.cwd")
         stack += agent.get("sub-agents") or []
-    hooks = family.get("hooks") or []
-    if not isinstance(hooks, list):
-        raise _bad("hooks: must be a list.")
-    for hook in hooks:
-        hook = hook if isinstance(hook, dict) else {}
-        _check_id(hook.get("id"), "hooks.id")
-        if hook.get("cwd"):  # the folder a hook runs in becomes a folder name
-            _check_id(hook["cwd"], "hooks.cwd")
     for agent_id in prompts:
         _check_id(agent_id, "prompts")
 

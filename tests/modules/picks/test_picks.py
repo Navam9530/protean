@@ -35,19 +35,19 @@ def test_a_picked_family_folder_reads_only_gitignore_files_inside_item_folders(
         "fam/.gitignore",
         "fam/family.json",
         "fam/notes.txt",
-        "fam/hooks/n/.gitignore",
-        "fam/hooks/n/a.log",
-        "fam/hooks/n/run.py",
-        "fam/hooks/n/node_modules/x.js",
+        "fam/hooks/lead/n/.gitignore",
+        "fam/hooks/lead/n/a.log",
+        "fam/hooks/lead/n/run.py",
+        "fam/hooks/lead/n/node_modules/x.js",
     ]
-    gitignores = {"fam/.gitignore": "*.txt\n", "fam/hooks/n/.gitignore": "*.log\n"}
+    gitignores = {"fam/.gitignore": "*.txt\n", "fam/hooks/lead/n/.gitignore": "*.log\n"}
     r = ask(client, "family", paths, gitignores)
     assert r.json()["keep"] == [
         "fam/.gitignore",
         "fam/family.json",
         "fam/notes.txt",  # the family's own .gitignore is not read
-        "fam/hooks/n/.gitignore",
-        "fam/hooks/n/run.py",
+        "fam/hooks/lead/n/.gitignore",
+        "fam/hooks/lead/n/run.py",
     ]
 
 

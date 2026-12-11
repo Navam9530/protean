@@ -18,9 +18,7 @@ def folder(
     scope: str, name: str, kind: str | None, agent_id: str | None, item_id: str | None
 ) -> Path:
     base = (config.FAMILIES_DIR if scope == "family" else config.DRAFTS_DIR) / name
-    if kind == "hooks" and item_id:
-        path = base / kind / item_id
-    elif kind and agent_id and item_id:
+    if kind and agent_id and item_id:
         path = base / kind / agent_id / item_id
     else:
         path = base

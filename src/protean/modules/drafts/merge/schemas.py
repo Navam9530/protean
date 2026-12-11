@@ -30,20 +30,20 @@ class Alias(CamelModel):
 
 class AgentResolution(CamelModel):
     """How to settle one agent that exists in both. Keys are field names ("name",
-    "description", "prompt"), skill ids and MCP ids."""
+    "description", "prompt"), skill ids, MCP ids, and the folder names (`cwd`) of MCP servers and
+    hooks."""
 
     fields: dict[str, Literal["old", "new"] | Custom] = Field(default_factory=dict)
     skills: dict[str, Drop | Alias] = Field(default_factory=dict)
     mcps: dict[str, Drop | Alias] = Field(default_factory=dict)
+    mcp_folders: dict[str, Drop | Alias] = Field(default_factory=dict)
+    hook_folders: dict[str, Drop | Alias] = Field(default_factory=dict)
 
 
 class MergeRequest(MergeTarget):
     resolutions: dict[str, AgentResolution] = Field(
         default_factory=dict
     )  # by draft agent id
-    hooks: dict[str, Drop | Alias] = Field(
-        default_factory=dict
-    )  # by hook folder name (`cwd`): the clashing ones
 
 
 class FieldConflict(CamelModel):
@@ -58,15 +58,16 @@ class AgentConflict(CamelModel):
     fields: list[FieldConflict] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
     mcps: list[str] = Field(default_factory=list)
+    mcp_folders: list[str] = Field(
+        default_factory=list
+    )  # folders the agent has with other files
+    hook_folders: list[str] = Field(default_factory=list)
 
 
 class MergePreview(CamelModel):
     added: list[str]  # agent ids that join the draft as new agents
     merged: list[str]  # agent ids that already exist and take what the import adds
     conflicts: list[AgentConflict]  # what the user has to settle first
-    hook_conflicts: list[str] = Field(
-        default_factory=list
-    )  # hook folders the draft has with other files
     renamed: dict[str, str] = Field(
         default_factory=dict
     )  # imported id -> the id it gets, when the draft already uses it

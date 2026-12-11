@@ -4,6 +4,8 @@
     family        what a family is: model, folder layout, validation, values
     identity      who the user is on this machine: profile and GitHub token
     integrations  the GitHub API
+    runtime       starting a family's programs: their environment, processes, hook commands and
+                  MCP servers, and checking that they work
     modules       the HTTP features; each uses the layers below and never another module
 
 `app` ties the modules together and may import anything; `config` is imported by everyone.
@@ -20,7 +22,8 @@ BELOW = {
     "family": {"core"},
     "identity": {"core"},
     "integrations": {"core", "identity"},
-    "modules": {"core", "family", "identity", "integrations"},
+    "runtime": {"core", "family", "identity", "integrations"},
+    "modules": {"core", "family", "identity", "integrations", "runtime"},
 }
 
 

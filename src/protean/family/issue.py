@@ -5,10 +5,10 @@ UI uses `kind`, `agent_id`, `item_id`, `field` and `name` to point at the exact 
 box on the canvas, the tab, the MCP server or skill, the field. A person reads `message`.
 
     kind       what it is about: the family, an agent, an MCP server, a skill or a hook
-    agent_id   the agent (for an agent, and for the MCP servers and skills it has)
+    agent_id   the agent (for an agent, and for the MCP servers, skills and hooks it has)
     item_id    the MCP server, skill or hook
     field      the field of that thing, by its name in family.json ("command", "url", "serverEnv",
-               "env", "action", "cwd" ...), or "folder" for the folder of a skill or MCP server
+               "env", "action", "cwd" ...), or "folder" for the folder of a skill
     name       for a list of names (serverEnv, clientHeaders, env): which variable or header
 """
 
@@ -68,11 +68,6 @@ def locate(raw: Any, loc: tuple) -> dict[str, Any]:
     if not loc or not isinstance(raw, dict):
         return family
     head, rest = loc[0], list(loc[1:])
-    if head == "hooks":
-        hook = _item(raw.get("hooks"), rest[0]) if rest else None
-        if not isinstance(hook, dict):
-            return family
-        return {"kind": "hook", "item_id": _id(hook), **_field(hook, rest[1:])}
     if head != "agents":
         return family
     agent = raw.get("agents")
@@ -84,10 +79,10 @@ def locate(raw: Any, loc: tuple) -> dict[str, Any]:
     if not isinstance(agent, dict):
         return family
     where: dict[str, Any] = {"agent_id": _id(agent)}
-    if len(rest) > 1 and rest[0] in ("mcps", "skills"):
+    if len(rest) > 1 and rest[0] in ("mcps", "skills", "hooks"):
         item = _item(agent.get(rest[0]), rest[1])
         if isinstance(item, dict):
-            kind = "mcp" if rest[0] == "mcps" else "skill"
+            kind = {"mcps": "mcp", "skills": "skill", "hooks": "hook"}[rest[0]]
             return {
                 "kind": kind,
                 **where,

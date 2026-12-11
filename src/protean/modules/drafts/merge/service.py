@@ -14,12 +14,11 @@ from protean.modules.drafts.schemas import DraftDoc, DraftOut
 
 def preview(name: str, target: MergeTarget) -> MergePreview:
     """What merging would add and what clashes. Changes nothing."""
-    m = plan(name, target, {}, {})
+    m = plan(name, target, {})
     return MergePreview(
         added=m.added,
         merged=m.merged,
         conflicts=m.conflicts,
-        hook_conflicts=m.hook_conflicts,
         renamed=m.renames,
         warnings=[*name_clashes(m.family.get("agents")), *hook_warnings(m)],
     )
@@ -27,13 +26,9 @@ def preview(name: str, target: MergeTarget) -> MergePreview:
 
 def merge(name: str, request: MergeRequest) -> DraftOut:
     """Add the import to the draft with the user's answers, then delete the import folder."""
-    m = plan(name, request, request.resolutions, request.hooks)
-    if (
-        m.conflicts or m.hook_conflicts
-    ):  # nothing has been written yet: this changes nothing
-        shown = ", ".join(
-            [c.agent_id for c in m.conflicts] + [f"hooks/{a}" for a in m.hook_conflicts]
-        )
+    m = plan(name, request, request.resolutions)
+    if m.conflicts:  # nothing has been written yet: this changes nothing
+        shown = ", ".join(c.agent_id for c in m.conflicts)
         raise AppError(409, UNRESOLVED, f"Settle the conflicts first: {shown}.")
     # Check the limits (and ids) of the merged result before touching the disk.
     files = [p for src, _ in m.copies for p in ignore.files(src) if p.is_file()]

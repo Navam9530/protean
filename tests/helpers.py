@@ -2,6 +2,9 @@
 
 import io
 import json
+import os
+import socket
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -72,3 +75,24 @@ def parse_events(text: str) -> Events:
             (event.removeprefix("event: "), json.loads(data.removeprefix("data: ")))
         )
     return events
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def alive(pid: int) -> bool:
+    """Running, not just waiting to be reaped."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    state = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)],
+        check=False,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    return bool(state) and not state.startswith("Z")

@@ -8,11 +8,9 @@ export type Level = "error" | "warning";
 export const worst = (issues: Issue[]): Level | null =>
   issues.some((i) => i.severity === "error") ? "error" : issues.length > 0 ? "warning" : null;
 
-/** What is wrong with an agent: itself, the MCP servers it has and its skills. */
+/** What is wrong with an agent: itself, the MCP servers it has, its skills and its hooks. */
 export const ofAgent = (issues: Issue[], agentId: string) =>
-  issues.filter((i) => (i.kind === "agent" || i.kind === "mcp" || i.kind === "skill") && i.agentId === agentId);
-
-export const ofHooks = (issues: Issue[]) => issues.filter((i) => i.kind === "hook");
+  issues.filter((i) => (i.kind === "agent" || i.kind === "mcp" || i.kind === "skill" || i.kind === "hook") && i.agentId === agentId);
 
 /** What is wrong with one MCP server, skill or hook. */
 export const ofItem = (issues: Issue[], kind: Issue["kind"], itemId: string) =>
@@ -42,12 +40,12 @@ const FIELD: Record<string, string> = {
 export function where(issue: Issue, family: Family | null): string {
   const parts: string[] = [];
   if (issue.kind === "family") parts.push("Family");
-  else if (issue.kind === "hook") parts.push(`Hook ${issue.itemId ?? ""}`.trim());
   else {
     const agent = issue.agentId && family ? findAgent(family.agents, issue.agentId) : null;
     parts.push(agent?.name || issue.agentId || "Agent");
     if (issue.kind === "mcp") parts.push(`MCP ${issue.itemId ?? ""}`.trim());
     if (issue.kind === "skill") parts.push(`Skill ${issue.itemId ?? ""}`.trim());
+    if (issue.kind === "hook") parts.push(`Hook ${issue.itemId ?? ""}`.trim());
   }
   if (issue.field) parts.push(`${FIELD[issue.field] ?? issue.field}${issue.name ? ` ${issue.name}` : ""}`);
   return parts.join(" › ");

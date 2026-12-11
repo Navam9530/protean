@@ -26,6 +26,8 @@ NOT_SIGNED_IN = "not_signed_in"
 NOT_OWNER = "not_owner"
 DRAFT_EXISTS = "draft_exists"
 NOT_PROTEAN_REPO = "not_protean_repo"
+NOT_READY = "not_ready"  # a server or hook command of the family did not pass its check
+BUSY = "busy"  # the same thing is already being done
 INTERNAL = "internal_error"
 
 

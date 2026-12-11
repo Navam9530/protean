@@ -75,8 +75,8 @@ def test_the_first_save_promotes_the_draft_and_keeps_its_version(client, home) -
     assert stages(events) == [
         "schema",
         "agents",
-        "hooks",
         "keys",
+        "readiness",
         "workspace",
         "promote",
     ]

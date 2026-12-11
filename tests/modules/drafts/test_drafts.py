@@ -95,6 +95,7 @@ def test_an_import_with_listed_skill_and_mcp_folders_brings_them_along(
             "transport": "stdio",
             "command": "python3",
             "args": ["server.py"],
+            "cwd": "files",
         },
         {"id": "gh", "managedBy": "external", "url": "https://x"},
     ]

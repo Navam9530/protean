@@ -1,5 +1,6 @@
-"""Skills, MCP servers and hook folders uploaded into a draft: one folder per item, at
-drafts/<name>/<skills|mcps>/<agent-id>/<item-id>/ and drafts/<name>/hooks/<cwd>/.
+"""Skills, MCP server and hook folders uploaded into a draft: one folder per item, at
+drafts/<name>/<skills|mcps|hooks>/<agent-id>/<item>/ (a skill's id, or the `cwd` of an MCP server
+or a hook).
 
 Protean does not help write them; the user uploads a finished folder. An upload only writes
 files. Listing the item in family.json is the UI's autosave, so a folder can exist for an item
@@ -53,14 +54,10 @@ def put(
     item_id: str,
     files: list[tuple[str, BinaryIO]],
 ) -> int:
-    """Store the uploaded folder as the item, replacing any earlier one. Returns the file count."""
+    """Store the uploaded folder as the item (for an MCP server or a hook, `item_id` is its `cwd`),
+    replacing any earlier one. Nothing inside is checked, except that a skill has a SKILL.md.
+    Returns the file count."""
     return _store(name, f"{kind}/{agent_id}/{item_id}", files, kind == "skills")
-
-
-def put_hook(name: str, cwd: str, files: list[tuple[str, BinaryIO]]) -> int:
-    """Store the uploaded folder as the one a hook runs in, replacing any earlier one. Nothing
-    inside is checked. Returns the file count."""
-    return _store(name, f"hooks/{cwd}", files, False)
 
 
 def _store(

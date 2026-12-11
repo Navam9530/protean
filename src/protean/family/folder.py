@@ -3,8 +3,9 @@
     family.json
     prompts/<agent-id>.md
     skills/<agent-id>/<skill-id>/...
-    mcps/<agent-id>/<mcp-id>/...        (harness-managed MCP servers only)
-    hooks/<cwd>/...                     (the folder a hook runs in, when it names one; any files)
+    mcps/<agent-id>/<cwd>/...           (the folder a harness-managed MCP server runs in, when it
+                                         names one; any files, and several servers may share it)
+    hooks/<agent-id>/<cwd>/...          (the folder a hook runs in, when it names one; likewise)
     LICENSE*, README*                   (kept as they are)
 
 Only what family.json lists is kept, and inside the folders of skills, MCP servers and hooks only
@@ -28,8 +29,8 @@ from protean.family.schemas import Family, walk_agents
 EXTRA_FILES = ("LICENSE", "LICENCE", "COPYING", "README")
 
 Kind = Literal[
-    "skills", "mcps"
-]  # what a folder under an agent holds: skills/<agent>/<id>/
+    "skills", "mcps", "hooks"
+]  # what a folder under an agent holds: <kind>/<agent>/<item>/ (item: a skill's id, else a cwd)
 
 
 def read_prompts(folder: Path) -> dict[str, str]:
@@ -42,8 +43,6 @@ def read_prompts(folder: Path) -> dict[str, str]:
 
 def family_json(family: Family) -> str:
     data = family.model_dump(by_alias=True, exclude_none=True, mode="json")
-    if not data["hooks"]:
-        del data["hooks"]  # a family without hooks stays as it was before hooks existed
     return json.dumps(data, indent=2)
 
 
@@ -58,25 +57,27 @@ def agent_dicts(family: dict[str, Any]) -> Iterator[dict[str, Any]]:
 
 
 def item_dirs(family: dict[str, Any]) -> list[Path]:
-    """The folders, relative to the family folder, that family.json lists: a skill's, a
-    harness-managed MCP server's and a hook's `cwd`. `family` may be an unfinished draft, but must
-    have passed the id checks."""
+    """The folders, relative to the family folder, that family.json lists: a skill's, and the
+    `cwd` of a harness-managed MCP server and of a hook (several may share one). `family` may be
+    an unfinished draft, but must have passed the id checks."""
     dirs: list[Path] = []
     for agent in agent_dicts(family):
+        agent_id = agent["id"]
         dirs += [
-            Path("skills", agent["id"], skill["id"])
-            for skill in agent.get("skills") or []
+            Path("skills", agent_id, skill["id"]) for skill in agent.get("skills") or []
         ]
         dirs += [
-            Path("mcps", agent["id"], mcp["id"])
+            Path("mcps", agent_id, mcp["cwd"])
             for mcp in agent.get("mcps") or []
-            if isinstance(mcp, dict) and mcp.get("managedBy") == "harness"
+            if isinstance(mcp, dict)
+            and mcp.get("managedBy") == "harness"
+            and mcp.get("cwd")
         ]
-    dirs += [
-        Path("hooks", hook["cwd"])
-        for hook in family.get("hooks") or []
-        if isinstance(hook, dict) and hook.get("cwd")
-    ]
+        dirs += [
+            Path("hooks", agent_id, hook["cwd"])
+            for hook in agent.get("hooks") or []
+            if isinstance(hook, dict) and hook.get("cwd")
+        ]
     return list(dict.fromkeys(dirs))
 
 

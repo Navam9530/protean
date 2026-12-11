@@ -11,15 +11,16 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import Issues from "../components/Issues";
 import Req from "../components/Req";
 import ResizeHandle from "../components/ResizeHandle";
+import HooksEditor from "./HooksEditor";
 import McpEditor from "./McpEditor";
 import SkillRow from "./SkillRow";
 
-type Tab = "general" | "prompt" | "tools" | "skills";
+type Tab = "general" | "prompt" | "tools" | "skills" | "hooks";
 type ToolsTab = "mcps" | "sub-agents";
 
 /** The tab an issue is shown in. */
 const tabOf = (i: Issue): Tab =>
-  i.kind === "skill" ? "skills" : i.kind === "mcp" || i.field === "sub-agents" ? "tools" : i.field === "prompt" ? "prompt" : "general";
+  i.kind === "skill" ? "skills" : i.kind === "hook" ? "hooks" : i.kind === "mcp" || i.field === "sub-agents" ? "tools" : i.field === "prompt" ? "prompt" : "general";
 
 export default function AgentPanel() {
   const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft, refreshIssues } = useStore();
@@ -45,8 +46,8 @@ export default function AgentPanel() {
   if (!agent || !draft) return null;
   const isRoot = draft.agents.id === agent.id;
   const set = (p: Parameters<typeof updateAgent>[1]) => updateAgent(agent.id, p);
-  // Skill and MCP folders are stored under the agent's id, so the id is fixed once it has any.
-  const idLocked = agent.skills.length > 0 || agent.mcps.some((m) => m.managedBy === "harness");
+  // Skill, MCP server and hook folders are stored under the agent's id, so the id is fixed once it has any.
+  const idLocked = agent.skills.length > 0 || agent.mcps.some((m) => m.managedBy === "harness" && m.cwd) || agent.hooks.some((h) => h.cwd);
   const at = (field: string) => ofField(mine.filter((i) => i.kind === "agent"), field);
   const levelOf = (t: Tab) => worst(mine.filter((i) => tabOf(i) === t));
   const childLevel = (id: string) => worst(ofAgent(issues, id));
@@ -75,6 +76,7 @@ export default function AgentPanel() {
     ["prompt", "Prompt"],
     ["tools", "Tools", agent.mcps.length + agent["sub-agents"].length],
     ["skills", "Skills", agent.skills.length],
+    ["hooks", "Hooks", agent.hooks.length],
   ];
 
   return (
@@ -107,7 +109,7 @@ export default function AgentPanel() {
                   className={`input mono ${idErr ? "error" : mark(at("id"))}`}
                   value={idText}
                   disabled={idLocked}
-                  title={idLocked ? "Remove this agent’s skills and harness MCP servers to change its id" : undefined}
+                  title={idLocked ? "Remove this agent’s skills and folders to change its id" : undefined}
                   onChange={(e) => {
                     const v = e.target.value.toLowerCase();
                     setIdText(v);
@@ -187,6 +189,10 @@ export default function AgentPanel() {
             {skillNote && <p className="hint">{skillNote}</p>}
             {skillError && <div className="mp-error">{skillError}</div>}
           </>
+        )}
+
+        {tab === "hooks" && (
+          <HooksEditor draft={draft.name} agentId={agent.id} value={agent.hooks} issues={mine} onChange={(hooks) => set({ hooks })} />
         )}
       </div>
 

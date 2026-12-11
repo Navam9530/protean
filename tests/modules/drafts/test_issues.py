@@ -85,7 +85,7 @@ def test_the_autosave_and_the_issues_endpoint_and_a_read_agree(client, draft) ->
 # ---- MCP servers ----------------------------------------------------------------------------------
 
 
-def test_a_harness_server_without_a_command_or_folder_is_pinned_to_its_fields(
+def test_a_harness_server_without_a_command_is_pinned_to_it_and_needs_no_folder(
     client, draft
 ) -> None:
     draft["family"]["agents"]["mcps"] = [
@@ -93,7 +93,7 @@ def test_a_harness_server_without_a_command_or_folder_is_pinned_to_its_fields(
     ]
     issues = put(client, draft)
     here = {"kind": "mcp", "agentId": "root", "itemId": "files", "severity": "error"}
-    assert [i["field"] for i in of(issues, **here)] == ["command", "folder"]
+    assert [i["field"] for i in of(issues, **here)] == ["command"]
     assert (
         of(issues, field="command")[0]["message"]
         == "harness-managed MCP servers need a command"
@@ -106,7 +106,7 @@ def test_an_http_server_without_a_url_is_pinned_to_the_url(client, draft) -> Non
     ]
     assert [
         i["field"] for i in of(put(client, draft), itemId="docs", severity="error")
-    ] == ["url", "folder"]
+    ] == ["url"]
 
 
 def test_a_server_that_is_finished_has_no_error(client, draft, home) -> None:
@@ -117,11 +117,54 @@ def test_a_server_that_is_finished_has_no_error(client, draft, home) -> None:
             "transport": "stdio",
             "command": "python3",
             "args": ["server.py"],
+            "cwd": "code",
         }
     ]
-    parts = [("files", ("files/server.py", b"x"))]
-    assert client.put(f"{URL}/agents/root/mcps/files", files=parts).status_code == 200
+    parts = [("files", ("code/server.py", b"x"))]
+    assert client.put(f"{URL}/agents/root/mcps/code", files=parts).status_code == 200
     assert of(put(client, draft), severity="error") == []
+
+
+def test_a_server_that_needs_no_code_has_no_folder_to_miss(client, draft) -> None:
+    draft["family"]["agents"]["mcps"] = [
+        {
+            "id": "notion",
+            "managedBy": "harness",
+            "transport": "stdio",
+            "command": "npx",
+            "args": ["-y", "@notionhq/notion-mcp-server"],
+        }
+    ]
+    assert of(put(client, draft), severity="error") == []
+
+
+def test_a_server_whose_folder_is_not_uploaded_is_pinned_to_its_cwd(
+    client, draft
+) -> None:
+    draft["family"]["agents"]["mcps"] = [
+        {
+            "id": "files",
+            "managedBy": "harness",
+            "transport": "stdio",
+            "command": "python3",
+            "args": ["server.py"],
+            "cwd": "code",
+        }
+    ]
+    issues = of(put(client, draft), kind="mcp", itemId="files", field="cwd")
+    assert [(i["severity"], i["agentId"], i["message"]) for i in issues] == [
+        ("error", "root", "The folder mcps/root/code/ is not uploaded yet.")
+    ]
+
+
+def test_an_external_server_cannot_have_a_cwd(client, draft) -> None:
+    draft["family"]["agents"]["mcps"] = [
+        {"id": "docs", "managedBy": "external", "url": "https://x", "cwd": "code"}
+    ]
+    flagged = of(put(client, draft), kind="mcp", itemId="docs", field="cwd")
+    assert [i["message"] for i in flagged] == [
+        "external MCP servers cannot set transport, command, args, cwd or serverEnv"
+    ]
 
 
 def test_a_name_without_a_value_points_at_the_name(client, draft) -> None:
@@ -163,6 +206,21 @@ def test_a_skill_without_a_folder_or_a_value(client, draft) -> None:
     }
 
 
+def test_a_skill_folder_without_a_skill_md_is_flagged_on_its_folder(
+    client, draft, home
+) -> None:
+    draft["family"]["agents"]["skills"] = [{"id": "lint"}]
+    folder = home / "drafts" / NAME / "skills" / "root" / "lint"
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_text("x")
+    issues = of(put(client, draft), kind="skill", agentId="root", itemId="lint")
+    assert [(i["severity"], i["field"], i["message"]) for i in issues] == [
+        ("error", "folder", "The skill’s folder has no SKILL.md.")
+    ]
+    (folder / "SKILL.md").write_text("no frontmatter: the contents are not checked")
+    assert of(put(client, draft), kind="skill") == []
+
+
 # ---- sub-agents ------------------------------------------------------------------------------------
 
 
@@ -194,10 +252,10 @@ def test_an_error_deep_in_the_tree_names_the_deep_agent(client, draft) -> None:
 
 
 def test_a_hook_is_pinned_to_its_fields(client, draft) -> None:
-    draft["family"]["hooks"] = [
+    draft["family"]["agents"]["hooks"] = [
         {"id": "empty", "event": "turnEnd", "action": " "},
         {"id": "folder", "event": "turnEnd", "action": "python3 run.py", "cwd": "nope"},
-        {"id": "secret", "event": "chatEnd", "action": "echo", "env": ["API_KEY"]},
+        {"id": "secret", "event": "agentEnd", "action": "echo", "env": ["API_KEY"]},
     ]
     found = {
         (i["itemId"], i["field"], i.get("name"))
@@ -208,13 +266,14 @@ def test_a_hook_is_pinned_to_its_fields(client, draft) -> None:
         ("folder", "cwd", None),
         ("secret", "env", "API_KEY"),
     }
+    assert {i["agentId"] for i in of(put(client, draft), kind="hook")} == {"root"}
 
 
 def test_hooks_that_share_a_command_for_two_events_are_warned_not_blocked(
     client, draft
 ) -> None:
     same = {"action": "python3 log.py", "cwd": "log"}
-    draft["family"]["hooks"] = [
+    draft["family"]["agents"]["hooks"] = [
         {"id": "a", "event": "turnStart", **same},
         {"id": "b", "event": "turnEnd", **same},
     ]
@@ -225,7 +284,7 @@ def test_hooks_that_share_a_command_for_two_events_are_warned_not_blocked(
 
 
 def test_a_repeated_hook_id_flags_each_hook(client, draft) -> None:
-    draft["family"]["hooks"] = [
+    draft["family"]["agents"]["hooks"] = [
         {"id": "x", "event": "turnStart", "action": "echo 1"},
         {"id": "x", "event": "turnEnd", "action": "echo 2"},
     ]
@@ -257,7 +316,7 @@ def test_a_save_that_fails_on_the_schema_lists_every_complaint(client, draft) ->
 
 def test_a_save_that_fails_on_a_missing_folder_points_at_it(client, draft) -> None:
     draft["family"]["agents"]["skills"] = [{"id": "lint"}]
-    draft["family"]["hooks"] = [
+    draft["family"]["agents"]["hooks"] = [
         {"id": "h", "event": "turnEnd", "action": "echo", "cwd": "gone"}
     ]
     draft["prompts"] = {"root": "x"}
@@ -267,7 +326,24 @@ def test_a_save_that_fails_on_a_missing_folder_points_at_it(client, draft) -> No
     # everything that is missing, at once, though the save stopped at the agents
     assert [
         (i["kind"], i.get("agentId"), i["itemId"], i["field"]) for i in data["issues"]
-    ] == [("skill", "root", "lint", "folder"), ("hook", None, "h", "cwd")]
+    ] == [("skill", "root", "lint", "folder"), ("hook", "root", "h", "cwd")]
+
+
+def test_a_save_that_fails_on_a_missing_skill_md_points_at_the_skill(
+    client, draft, home
+) -> None:
+    draft["family"]["agents"]["skills"] = [{"id": "lint"}]
+    folder = home / "drafts" / NAME / "skills" / "root" / "lint"
+    folder.mkdir(parents=True)
+    (folder / "notes.md").write_text("x")
+    draft["prompts"] = {"root": "x"}
+    put(client, draft)
+    event, data = save(client)
+    assert event == "error" and data["code"] == "invalid_family"
+    assert "skills/root/lint/SKILL.md" in data["message"]
+    assert [(i["kind"], i["itemId"], i["field"]) for i in data["issues"]] == [
+        ("skill", "lint", "folder")
+    ]
 
 
 def test_a_save_that_fails_on_missing_values_lists_each_name(client, draft) -> None:
@@ -279,8 +355,8 @@ def test_a_save_that_fails_on_missing_values_lists_each_name(client, draft) -> N
             "clientHeaders": ["A", "B"],
         }
     ]
-    draft["family"]["hooks"] = [
-        {"id": "h", "event": "chatEnd", "action": "echo", "env": ["C"]}
+    draft["family"]["agents"]["hooks"] = [
+        {"id": "h", "event": "agentEnd", "action": "echo", "env": ["C"]}
     ]
     draft["prompts"] = {"root": "x"}
     put(client, draft)
@@ -296,7 +372,8 @@ def test_a_save_that_fails_on_missing_values_lists_each_name(client, draft) -> N
 
 
 def test_an_http_error_about_a_family_carries_the_issues_too(client, home) -> None:
-    bad = family(hooks=[{"id": "h", "event": "turnEnd", "action": "  "}])
+    bad = family()
+    bad["agents"]["hooks"] = [{"id": "h", "event": "turnEnd", "action": "  "}]
     files = {**good_files(), "family.json": json.dumps(bad)}
     make_import(home, files)
     r = client.post(
@@ -305,8 +382,8 @@ def test_an_http_error_about_a_family_carries_the_issues_too(client, home) -> No
     )
     assert r.status_code == 422
     issues = r.json()["error"]["issues"]
-    assert [(i["kind"], i["itemId"], i["field"]) for i in issues] == [
-        ("hook", "h", "action")
+    assert [(i["kind"], i["agentId"], i["itemId"], i["field"]) for i in issues] == [
+        ("hook", "lead", "h", "action")
     ]
 
 

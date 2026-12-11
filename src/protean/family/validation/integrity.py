@@ -47,43 +47,58 @@ def missing_extras(has: dict[str, bool]) -> list[str]:
     return warnings
 
 
+def _skill_gaps(folder: Path, agent_id: str, skill_id: str) -> list[str]:
+    """What a skill lacks: its folder, or the SKILL.md at the top of the folder it has. Claude
+    Code asks for the same file, and nothing in it: every field of its frontmatter is optional."""
+    shown = f"skills/{agent_id}/{skill_id}/"
+    where = folder / "skills" / agent_id / skill_id
+    if not where.is_dir():
+        return [shown]
+    return [] if (where / "SKILL.md").is_file() else [shown + "SKILL.md"]
+
+
+def _cwd_gaps(
+    folder: Path, kind: str, agent_id: str, cwds: Iterable[str | None]
+) -> list[str]:
+    """The folders <kind>/<agent>/<cwd>/ that an agent's entries name and the family lacks. Several
+    entries may share one folder; an entry with no `cwd` has no folder to miss. Nothing inside a
+    folder is checked."""
+    return [
+        f"{kind}/{agent_id}/{cwd}/"
+        for cwd in dict.fromkeys(c for c in cwds if c)
+        if not (folder / kind / agent_id / cwd).is_dir()
+    ]
+
+
 def check_agent(folder: Path, agent: Agent) -> dict[str, list[str]]:
-    """Missing files for one agent, by check: {"prompt": [...], "skills": [...], "mcps": [...]}."""
+    """Missing files for one agent, by check:
+    {"prompt": [...], "skills": [...], "mcps": [...], "hooks": [...]}."""
     prompt = f"prompts/{agent.id}.md"
     return {
         "prompt": [] if (folder / prompt).is_file() else [prompt],
         "skills": [
-            f"skills/{agent.id}/{skill.id}/"
+            path
             for skill in agent.skills
-            if not (folder / "skills" / agent.id / skill.id).is_dir()
+            for path in _skill_gaps(folder, agent.id, skill.id)
         ],
-        "mcps": [
-            f"mcps/{agent.id}/{mcp.id}/"
-            for mcp in agent.mcps
-            if mcp.managed_by == "harness"
-            and not (folder / "mcps" / agent.id / mcp.id).is_dir()
-        ],
+        "mcps": _cwd_gaps(
+            folder,
+            "mcps",
+            agent.id,
+            (m.cwd for m in agent.mcps if m.managed_by == "harness"),
+        ),
+        "hooks": _cwd_gaps(folder, "hooks", agent.id, (h.cwd for h in agent.hooks)),
     }
 
 
-def check_hooks(folder: Path, family: Family) -> list[str]:
-    """Missing hook folders ("hooks/fmt/"), one per `cwd` that hooks name. A hook with no `cwd`
-    has no folder to miss. Nothing inside a folder is checked."""
-    return [
-        f"hooks/{cwd}/"
-        for cwd in dict.fromkeys(h.cwd for h in family.hooks if h.cwd)
-        if not (folder / "hooks" / cwd).is_dir()
-    ]
-
-
 def missing(folder: Path, family: Family) -> list[str]:
-    """Every file or folder family.json needs and the folder lacks, for agents and hooks."""
+    """Every file or folder family.json needs and the folder lacks."""
     return [
         path
         for agent in walk_agents(family.agents)
         for paths in check_agent(folder, agent).values()
         for path in paths
-    ] + check_hooks(folder, family)
+    ]
 
 
 def shared_groups(
@@ -97,31 +112,21 @@ def shared_groups(
     return [g for g in runs.values() if len({event for _, event in g}) > 1]
 
 
-def shared_commands(hooks: Iterable[tuple[str, str, str, str | None]]) -> list[str]:
-    """Advice for a command that several hooks run, for more than one event, from the (id, event,
-    action, cwd) of each hook. Only a warning: the family is still valid."""
+def shared_commands(
+    agent_id: str, hooks: Iterable[tuple[str, str, str, str | None]]
+) -> list[str]:
+    """Advice for a command that several hooks of an agent run, for more than one event, from the
+    (id, event, action, cwd) of each hook. Only a warning: the family is still valid."""
     out = []
     for group in shared_groups(hooks):
         events = sorted({event for _, event in group})
         ids = ", ".join(f"“{hook_id}”" for hook_id, _ in group)
         out.append(
-            f"Hooks {ids} run the same command for {len(events)} events "
+            f"Hooks {ids} of “{agent_id}” run the same command for {len(events)} events "
             f"({', '.join(events)}). It gets a different event each time: check "
             "the event in its input, or give each event its own command."
         )
     return out
-
-
-def ignored_hook_folders(folder: Path, family: Family) -> list[str]:
-    """Warnings for hook folders that no hook runs in. They are left out when saving."""
-    if not (folder / "hooks").is_dir():
-        return []
-    listed = {h.cwd for h in family.hooks if h.cwd}
-    return [
-        f"Ignored, not listed in family.json: hooks/{d.name}/"
-        for d in sorted((folder / "hooks").iterdir())
-        if d.name not in listed
-    ]
 
 
 def read_prompts(folder: Path, family: Family) -> dict[str, str]:
@@ -144,7 +149,7 @@ def ignored(folder: Path, family: Family) -> list[str]:
             for f in sorted((folder / "prompts").iterdir())
             if f.name.removesuffix(".md") not in agents or not f.name.endswith(".md")
         ]
-    for kind in ("skills", "mcps"):
+    for kind in ("skills", "mcps", "hooks"):
         if not (folder / kind).is_dir():
             continue
         for agent_dir in sorted(p for p in (folder / kind).iterdir() if p.is_dir()):
@@ -152,11 +157,11 @@ def ignored(folder: Path, family: Family) -> list[str]:
             if agent is None:
                 extra.append(f"{kind}/{agent_dir.name}/")
                 continue
-            listed = (
-                {s.id for s in agent.skills}
-                if kind == "skills"
-                else {m.id for m in agent.mcps}
-            )
+            listed = {
+                "skills": {s.id for s in agent.skills},
+                "mcps": {m.cwd for m in agent.mcps if m.cwd},
+                "hooks": {h.cwd for h in agent.hooks if h.cwd},
+            }[kind]
             extra += [
                 f"{kind}/{agent_dir.name}/{c.name}/"
                 for c in sorted(agent_dir.iterdir())

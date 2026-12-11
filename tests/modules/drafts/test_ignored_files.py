@@ -35,14 +35,14 @@ def saved(client, home) -> Path:
     """A saved family with one hook folder that has a .gitignore."""
     client.post("/api/drafts", json={"kind": "blank", "repo": "my-crew"})
     doc = client.get(URL).json()
-    doc["family"]["hooks"] = [HOOK]
+    doc["family"]["agents"]["hooks"] = [HOOK]
     doc["prompts"] = {"root": "You lead."}
     assert client.put(URL, json=doc).status_code == 200
     parts = [
         ("files", ("notify/run.py", b"print(1)")),
         ("files", ("notify/.gitignore", b"*.log\n")),
     ]
-    assert client.put(f"{URL}/hooks/notify", files=parts).status_code == 200
+    assert client.put(f"{URL}/agents/root/hooks/notify", files=parts).status_code == 200
     assert save(client)[-1][0] == "done"
     return home / "families" / NAME
 
@@ -57,6 +57,14 @@ def install(folder: Path) -> None:
         path = folder / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"x" * 100)
+
+
+def family_with_hook(**changes) -> dict:
+    """The helper family, its root agent (`lead`) with the hook."""
+    fam = family(**changes)
+    agents = fam["agents"]
+    agents["hooks"] = [HOOK]
+    return fam
 
 
 def size(client) -> int:
@@ -74,7 +82,7 @@ def names(folder: Path) -> list[str]:
 
 def test_the_card_counts_everything_on_disk(client, saved) -> None:
     before = size(client)
-    install(saved / "hooks" / "notify")
+    install(saved / "hooks" / "root" / "notify")
     assert size(client) == before + 300
 
 
@@ -88,12 +96,12 @@ def test_the_limits_do_not_count_what_is_left_out(
         client.post("/api/drafts", json={"kind": "family", "name": NAME}).status_code
         == 201
     )
-    base = home / "drafts" / NAME / "hooks" / "notify"
+    base = home / "drafts" / NAME / "hooks" / "root" / "notify"
     install(base)  # three more files on disk, none of them counted
     doc = client.get(URL).json()
     assert client.put(URL, json=doc).status_code == 200
     parts = [("files", ("notify/run.py", b"print(2)"))]
-    assert client.put(f"{URL}/hooks/notify", files=parts).status_code == 200
+    assert client.put(f"{URL}/agents/root/hooks/notify", files=parts).status_code == 200
     for n in ("a", "b", "c"):  # three that do count: past the limit
         (base / f"{n}.txt").write_text(n)
     r = client.put(URL, json=doc)
@@ -113,9 +121,9 @@ def test_an_upload_skips_what_is_left_out_and_does_not_count_it(
         ".git/config": "x",
     }
     parts = [("files", (f"notify/{p}", t.encode())) for p, t in files.items()]
-    r = client.put(f"{URL}/hooks/notify", files=parts)
+    r = client.put(f"{URL}/agents/root/hooks/notify", files=parts)
     assert r.status_code == 200 and r.json() == {"files": 2}
-    assert names(home / "drafts" / NAME / "hooks" / "notify") == [
+    assert names(home / "drafts" / NAME / "hooks" / "root" / "notify") == [
         ".gitignore",
         "run.py",
     ]
@@ -127,36 +135,38 @@ def test_an_upload_skips_what_is_left_out_and_does_not_count_it(
 def test_copying_a_family_to_a_draft_leaves_out_what_its_folders_leave_out(
     client, home, saved
 ) -> None:
-    install(saved / "hooks" / "notify")
+    install(saved / "hooks" / "root" / "notify")
     client.post("/api/drafts", json={"kind": "family", "name": NAME})
-    assert names(home / "drafts" / NAME / "hooks" / "notify") == [
+    assert names(home / "drafts" / NAME / "hooks" / "root" / "notify") == [
         ".gitignore",
         "run.py",
     ]
     assert (
-        saved / "hooks" / "notify" / "node_modules"
+        saved / "hooks" / "root" / "notify" / "node_modules"
     ).is_dir()  # the family is untouched
 
 
 def test_saving_a_draft_that_changed_nothing_is_no_change_despite_an_install(
     client, home, saved
 ) -> None:
-    install(saved / "hooks" / "notify")
+    install(saved / "hooks" / "root" / "notify")
     client.post("/api/drafts", json={"kind": "family", "name": NAME})
     events = save(client)
     assert events[-1][0] == "done"
     assert events[-1][1]["changed"] is False
     assert events[-1][1]["familyVersion"] == "0.1.0"
-    assert (saved / "hooks" / "notify" / "node_modules").is_dir()  # not replaced
+    assert (
+        saved / "hooks" / "root" / "notify" / "node_modules"
+    ).is_dir()  # not replaced
 
 
 def test_a_real_change_is_still_a_change_with_an_install_present(
     client, home, saved
 ) -> None:
-    install(saved / "hooks" / "notify")
+    install(saved / "hooks" / "root" / "notify")
     client.post("/api/drafts", json={"kind": "family", "name": NAME})
     parts = [("files", ("notify/run.py", b"print(2)"))]
-    client.put(f"{URL}/hooks/notify", files=parts)
+    client.put(f"{URL}/agents/root/hooks/notify", files=parts)
     events = save(client)
     assert (
         events[-1][1]["changed"] is True and events[-1][1]["familyVersion"] == "0.1.1"
@@ -167,22 +177,22 @@ def test_a_real_change_is_still_a_change_with_an_install_present(
 
 
 def test_publish_carries_only_what_family_json_lists(client, home, saved) -> None:
-    install(saved / "hooks" / "notify")
+    install(saved / "hooks" / "root" / "notify")
     (saved / "stray").mkdir()
     (saved / "stray" / "x.txt").write_text("x")
-    (saved / "hooks" / "unlisted").mkdir()
-    (saved / "hooks" / "unlisted" / "y.txt").write_text("y")
+    (saved / "hooks" / "root" / "unlisted").mkdir()
+    (saved / "hooks" / "root" / "unlisted" / "y.txt").write_text("y")
     files = preflight.family_files(saved, read_family(saved))
     assert [p.relative_to(saved).as_posix() for p in files] == [
         "family.json",
-        "hooks/notify/.gitignore",
-        "hooks/notify/run.py",
+        "hooks/root/notify/.gitignore",
+        "hooks/root/notify/run.py",
         "prompts/root.md",
     ]
 
 
 def test_publish_refuses_a_link_but_not_one_inside_an_install(client, saved) -> None:
-    folder = saved / "hooks" / "notify"
+    folder = saved / "hooks" / "root" / "notify"
     (folder / "node_modules").mkdir()
     (folder / "node_modules" / "bin").symlink_to("../run.py")
     assert preflight.family_files(saved, read_family(saved))  # fine: it is left out
@@ -192,15 +202,15 @@ def test_publish_refuses_a_link_but_not_one_inside_an_install(client, saved) -> 
 
 
 def test_an_export_carries_the_same_files(client, saved) -> None:
-    install(saved / "hooks" / "notify")
+    install(saved / "hooks" / "root" / "notify")
     (saved / "stray").mkdir()
     (saved / "stray" / "x.txt").write_text("x")
     r = client.get(f"/api/families/{NAME}/export")
     got = sorted(zipfile.ZipFile(io.BytesIO(r.content)).namelist())
     assert got == [
         f"{NAME}/family.json",
-        f"{NAME}/hooks/notify/.gitignore",
-        f"{NAME}/hooks/notify/run.py",
+        f"{NAME}/hooks/root/notify/.gitignore",
+        f"{NAME}/hooks/root/notify/run.py",
         f"{NAME}/prompts/root.md",
     ]
 
@@ -220,20 +230,20 @@ def test_an_uploaded_family_folder_reads_gitignore_files_only_inside_item_folder
 ) -> None:
     files = good_files(
         **{
-            "family.json": json.dumps(family(hooks=[HOOK])),
+            "family.json": json.dumps(family_with_hook()),
             ".gitignore": "*.md\n",  # the family's own: not read
-            "hooks/notify/.gitignore": "*.log\n",
-            "hooks/notify/run.py": "x",
-            "hooks/notify/notes.md": "kept",
-            "hooks/notify/a.log": "x",
-            "hooks/notify/node_modules/p.js": "x",
+            "hooks/lead/notify/.gitignore": "*.log\n",
+            "hooks/lead/notify/run.py": "x",
+            "hooks/lead/notify/notes.md": "kept",
+            "hooks/lead/notify/a.log": "x",
+            "hooks/lead/notify/node_modules/p.js": "x",
         }
     )
     events = upload(client, files)
     body = events[-1][1]
     assert events[-1][0] == "done"
     imported = home / "imports" / body["importId"]
-    assert names(imported / "hooks" / "notify") == [
+    assert names(imported / "hooks" / "lead" / "notify") == [
         ".gitignore",
         "notes.md",
         "run.py",
@@ -248,18 +258,19 @@ def test_merging_an_import_copies_what_counts_only(client, home) -> None:
         "name": "helper",
         "mcps": [],
         "skills": [],
+        "hooks": [HOOK],
         "sub-agents": [],
     }
     make_import(
         home,
         {
-            "family.json": json.dumps(family(agents=root, hooks=[HOOK])),
+            "family.json": json.dumps(family(agents=root)),
             "prompts/helper.md": "You help.",
-            "hooks/notify/run.py": "x",
-            "hooks/notify/node_modules/a.js": "y",
-            "hooks/notify/__pycache__/run.pyc": "z",
+            "hooks/helper/notify/run.py": "x",
+            "hooks/helper/notify/node_modules/a.js": "y",
+            "hooks/helper/notify/__pycache__/run.pyc": "z",
         },
     )
-    body = {"importId": "a" * 32, "parentId": "root", "mode": "append", "hooks": {}}
+    body = {"importId": "a" * 32, "parentId": "root", "mode": "append"}
     assert client.post(f"{URL}/merge", json=body).status_code == 200
-    assert names(home / "drafts" / NAME / "hooks" / "notify") == ["run.py"]
+    assert names(home / "drafts" / NAME / "hooks" / "helper" / "notify") == ["run.py"]

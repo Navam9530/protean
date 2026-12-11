@@ -1,17 +1,19 @@
 """Save a draft as a family: check it completely, then promote it into families/<name>/.
 
-A stream (stages schema, agents, workspace, promote, then `done` or `error`). The draft is
-checked the same way an import is, plus the workspace check. Promoting copies exactly what
-family.json lists, bumps the version if the family changed, swaps the folder in, and deletes the
-draft. A draft that fails stays as it is, so nothing is lost.
+A stream (stages schema, agents, keys, readiness, workspace, promote, then `done` or
+`error`). The draft is checked the same way an import is, plus the values, then readiness (its MCP
+servers are started and its hook commands read: see `runtime/readiness.py`), then the workspace.
+Promoting copies exactly what family.json lists, bumps the version if the family changed, swaps the
+folder in, and deletes the draft. A draft that fails stays as it is, so nothing is lost.
 """
 
+import contextlib
 import shutil
 import uuid
 from collections.abc import AsyncGenerator
 
 from protean import config
-from protean.core.errors import INTERNAL, INVALID_FAMILY, NOT_FOUND, AppError
+from protean.core.errors import BUSY, INTERNAL, INVALID_FAMILY, NOT_FOUND, AppError
 from protean.core.sse import Event
 from protean.core.storage import read_json
 from protean.family import values, version
@@ -24,6 +26,11 @@ from protean.family.folder import (
 from protean.family.schemas import read_family
 from protean.family.validation import collect, integrity, workspace
 from protean.family.validation.stream import Checked, validate
+from protean.runtime import readiness
+
+_saving: set[str] = (
+    set()
+)  # the drafts being saved: a second save of one is refused, not run beside it
 
 
 def _size(folder) -> int:
@@ -89,6 +96,9 @@ async def save(name: str, kind: version.Bump) -> AsyncGenerator[Event]:
     draft = config.DRAFTS_DIR / name
     if not (draft / "family.json").is_file():
         raise AppError(404, NOT_FOUND, f"There is no draft named “{name}”.")
+    if name in _saving:  # two checks at once would start the same servers twice
+        raise AppError(409, BUSY, f"“{name}” is already being saved.")
+    _saving.add(name)
     stage = ""
     try:
         checked = Checked()
@@ -113,6 +123,16 @@ async def save(name: str, kind: version.Bump) -> AsyncGenerator[Event]:
             )
         yield "stage", {"id": stage, "state": "done"}
 
+        assert checked.family
+        # aclosing: if the stream is closed, the check stops the servers it started right now
+        async with contextlib.aclosing(
+            readiness.check(draft, checked.family, name)
+        ) as events:
+            async for event, data in events:
+                if event == "stage" and data["state"] == "running":
+                    stage = data["id"]
+                yield event, data
+
         stage = "workspace"
         yield "stage", {"id": stage, "state": "running"}
         config.FAMILIES_DIR.mkdir(parents=True, exist_ok=True)
@@ -133,3 +153,5 @@ async def save(name: str, kind: version.Bump) -> AsyncGenerator[Event]:
         if stage:
             yield "stage", {"id": stage, "state": "error"}
         raise
+    finally:
+        _saving.discard(name)

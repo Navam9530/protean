@@ -10,8 +10,8 @@ USAGE = {"inputTokens": 1, "outputTokens": 2, "cachedTokens": None, "cost": None
 TOOL = {"source": "mcp", "name": "write_file", "mcpId": "fs"}
 
 KEYS = {
-    "chatStart": {"resumed": False},
-    "chatEnd": {"resumed": False, "reason": "stopped", "durationMs": 1},
+    "agentStart": {"resumed": False},
+    "agentEnd": {"resumed": False, "reason": "released", "durationMs": 1},
     "turnStart": {"model": MODEL, "input": INPUT},
     "turnEnd": {
         "model": MODEL,
@@ -92,7 +92,7 @@ def test_every_required_key_is_required(name) -> None:
 @pytest.mark.parametrize(
     ("start", "end"),
     [
-        ("chatStart", "chatEnd"),
+        ("agentStart", "agentEnd"),
         ("turnStart", "turnEnd"),
         ("textStart", "textEnd"),
         ("mediaStart", "mediaEnd"),
@@ -106,6 +106,14 @@ def test_an_end_event_repeats_the_keys_of_its_start(start, end) -> None:
 
 
 def test_turn_id_is_optional() -> None:
-    data = payload("chatStart")
+    data = payload("agentStart")
     del data["turnId"]
-    assert EVENTS["chatStart"].model_validate(data).turn_id is None
+    assert EVENTS["agentStart"].model_validate(data).turn_id is None
+
+
+def test_an_agent_end_says_why_the_instance_is_gone() -> None:
+    for reason in ("released", "stopped", "appClosed"):
+        data = payload("agentEnd", reason=reason)
+        assert EVENTS["agentEnd"].model_validate(data).reason == reason
+    with pytest.raises(ValidationError):
+        EVENTS["agentEnd"].model_validate(payload("agentEnd", reason="chatClosed"))

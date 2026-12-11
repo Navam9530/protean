@@ -30,10 +30,10 @@ Read = Callable[
 Honor = Callable[[str], bool]  # whether the .gitignore of a folder is read
 
 _ITEM_DEPTH = {
-    "hooks": 2,
+    "hooks": 3,
     "skills": 3,
     "mcps": 3,
-}  # hooks/<cwd>, skills/<agent>/<skill>, ...
+}  # <kind>/<agent>/<item>: hooks/<agent>/<cwd>, skills/<agent>/<skill>, ...
 
 
 def everywhere(folder: str) -> bool:

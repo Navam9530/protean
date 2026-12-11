@@ -1,4 +1,4 @@
-"""The schema, agents and hooks checks of a family folder, as a stream of events.
+"""The schema and agents checks of a family folder, as a stream of events.
 
 Shared by importing (a downloaded or uploaded folder) and saving (a draft), so both show the
 same stages, per-agent progress and warnings. Fails with an AppError after reporting everything.
@@ -23,7 +23,7 @@ class Checked:
 
 
 async def validate(folder: Path, checked: Checked) -> AsyncGenerator[Event]:
-    """Stages `schema`, `agents` and `hooks`."""
+    """Stages `schema` and `agents`: each agent has its prompt, skills, MCP servers and hooks checked."""
     stage = "schema"
     yield "stage", {"id": stage, "state": "running"}
     family = read_family(folder)
@@ -71,36 +71,15 @@ async def validate(folder: Path, checked: Checked) -> AsyncGenerator[Event]:
             f"Files that family.json needs are missing: {shown}",
             [i.dump() for i in collect.file_issues(folder, listed, prompts=True)],
         )
-    ignored = integrity.ignored(folder, family)
-    for message in ignored:
-        yield "warning", {"message": message}
-    warnings += ignored
-    end = {"id": stage, "state": "warning" if ignored else "done"}
-    if ignored:
-        end["note"] = f"{len(ignored)} warnings"
-    yield "stage", end
-
-    stage = "hooks"
-    yield "stage", {"id": stage, "state": "running"}
-    absent = integrity.check_hooks(folder, family)
-    for hook in family.hooks:
-        problem = hook.cwd is not None and f"hooks/{hook.cwd}/" in absent
-        result = {"id": hook.id, "state": "error" if problem else "ok"}
-        if problem:
-            result["message"] = f"Missing: hooks/{hook.cwd}/"
-        yield "hook", result
-    if absent:
-        raise AppError(
-            422,
-            INVALID_FAMILY,
-            f"Files that family.json needs are missing: {', '.join(absent[:8])}",
-            [i.dump() for i in collect.file_issues(folder, listed)],
-        )
     advice = [
-        *integrity.shared_commands(
-            (h.id, h.event, h.action, h.cwd) for h in family.hooks
+        *integrity.ignored(folder, family),
+        *(
+            message
+            for agent in walk_agents(family.agents)
+            for message in integrity.shared_commands(
+                agent.id, ((h.id, h.event, h.action, h.cwd) for h in agent.hooks)
+            )
         ),
-        *integrity.ignored_hook_folders(folder, family),
     ]
     for message in advice:
         yield "warning", {"message": message}

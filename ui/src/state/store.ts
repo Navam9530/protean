@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { ApiError } from "../api";
 import * as backend from "../backend";
 import type { DraftOut, DraftSummary, FamilySummary } from "../backend";
-import type { Agent, Family, Hook } from "../types/family";
+import type { Agent, Family } from "../types/family";
 import type { Issue } from "../types/issue";
 import { findAgent, inSubtree, layout, uniqueId, newAgent, walk } from "./tree";
 
@@ -54,11 +54,12 @@ interface State {
   flush: () => Promise<boolean>;
   select: (id: string | null) => void;
   setFocus: (issue: Issue | null) => void;
+  /** Mark problems that only a save finds (a server that did not answer) on the canvas and in the panels. The next autosave replaces them: after an edit they may be out of date. */
+  showIssues: (found: Issue[]) => void;
   /** Ask the backend for the draft's issues again (after an upload, which changes its folders). */
   refreshIssues: () => Promise<void>;
   addChild: (parentId: string) => void;
   updateAgent: (id: string, p: Partial<Agent>) => void;
-  updateHooks: (hooks: Hook[]) => void;
   renameAgentId: (id: string, newId: string) => boolean;
   deleteAgent: (id: string) => void;
   canReparent: (childId: string, parentId: string) => boolean;
@@ -74,6 +75,7 @@ let past: Family[] = [];
 let future: Family[] = [];
 let lastKey = "";
 let lastAt = 0;
+let focusCount = 0;
 
 export const useStore = create<State>()((set, get) => {
   const fail = (e: unknown) => set({ listError: (e as Error).message });
@@ -220,7 +222,15 @@ export const useStore = create<State>()((set, get) => {
     removeDraft: async (name) => { await backend.deleteDraft(name); await get().refresh(); },
 
     select: (id) => set({ selectedId: id, focus: null }), // a click elsewhere forgets "go to this problem"
-    setFocus: (issue) => set((s) => ({ focus: issue ? { ...issue, n: (s.focus?.n ?? 0) + 1 } : null })),
+    setFocus: (issue) => set({ focus: issue ? { ...issue, n: ++focusCount } : null }), // `n` only grows: select() clears the focus, and a counter that restarted could repeat itself within one click
+    showIssues: (found) => set((s) => {
+      const key = (i: Issue) => [i.kind, i.agentId, i.itemId, i.field, i.name, i.message].join("\u0000");
+      const have = new Set(s.issues.map(key));
+      const fresh = found.filter((i) => !have.has(key(i)));
+      if (fresh.length === 0) return {};
+      const all = [...s.issues, ...fresh];
+      return { issues: [...all.filter((i) => i.severity === "error"), ...all.filter((i) => i.severity !== "error")] };
+    }),
     refreshIssues: async () => {
       const { draft, materialized } = get();
       if (!draft || !materialized || !(await get().flush())) return;
@@ -237,7 +247,6 @@ export const useStore = create<State>()((set, get) => {
       if (newId) set({ selectedId: newId, focus: null });
     },
     updateAgent: (id, p) => edit((root) => { const a = findAgent(root, id); if (a) Object.assign(a, p); }, `${id}:${Object.keys(p).join(",")}`),
-    updateHooks: (hooks) => edit((_root, family) => { family.hooks = hooks; }, "hooks"),
     renameAgentId: (id, newId) => {
       const root = get().draft?.agents;
       if (!root || !/^[a-z0-9][a-z0-9-]*$/.test(newId)) return false;

@@ -13,6 +13,7 @@ export function newAgent(id: string, name: string): Agent {
     position: { x: 0, y: 0 },
     mcps: [],
     skills: [],
+    hooks: [],
     "sub-agents": [],
     prompt: "",
   };

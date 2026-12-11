@@ -55,3 +55,13 @@ MAX_FILES = 500
 IGNORED_NAMES = (".git", "node_modules", "__pycache__", ".venv", ".DS_Store")
 MAX_README_CHARS = 200_000
 DRAFT_DISK_FACTOR = 2  # a draft may hold removed items up to this many times the limits
+
+# Readiness: starting a family's MCP servers and reading its hook commands before a save. The numbers
+# are Claude Code's own defaults (MCP_TIMEOUT, and how many local and remote servers it connects at once).
+MCP_START_TIMEOUT = 30  # seconds a server gets to start, answer and list its tools
+LOCAL_PROBES_AT_ONCE = 3  # servers Protean starts, checked at the same time
+REMOTE_PROBES_AT_ONCE = 20  # external servers, checked at the same time
+STDERR_LINES = 20  # how much of a failed server's last output goes into the message
+STOP_GRACE = (
+    3  # seconds a server we started gets to exit after SIGTERM, before it is killed
+)

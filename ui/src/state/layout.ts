@@ -5,7 +5,7 @@
  */
 const MENUS = {
   sidebar: { css: "--sidebar-w", key: "protean.sidebar.width", min: 180, max: 400, share: 0.35 },
-  panel: { css: "--panel-w", key: "protean.panel.width", min: 340, max: 800, share: 0.6 }, // the agent and hooks panels take turns in one place, so they share it
+  panel: { css: "--panel-w", key: "protean.panel.width", min: 340, max: 800, share: 0.6 }, // the agent panel
   marketplace: { css: "--mp-w", key: "protean.marketplace.width", min: 380, max: 1000, share: 1 },
 } as const;
 // `share` is the most of the window a menu may take. styles/global.css says the same in each menu's max-width,

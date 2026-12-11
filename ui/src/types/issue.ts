@@ -3,8 +3,8 @@ export interface Issue {
   severity: "error" | "warning";
   message: string;
   kind: "family" | "agent" | "mcp" | "skill" | "hook";
-  agentId?: string; // the agent, for an agent and for the MCP servers and skills it has
+  agentId?: string; // the agent, for an agent and for the MCP servers, skills and hooks it has
   itemId?: string; // the MCP server, skill or hook
-  field?: string; // its field as family.json names it ("command", "serverEnv", ...); "folder" for the folder of a skill or MCP server
+  field?: string; // its field as family.json names it ("command", "serverEnv", ...); "folder" for the folder of a skill
   name?: string; // for a list of names (serverEnv, clientHeaders, env): which one
 }

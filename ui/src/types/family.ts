@@ -3,8 +3,9 @@ export interface McpEntry {
   id: string;
   managedBy: "harness" | "external";
   transport?: "http" | "stdio"; // not set when external
-  command?: string; // harness only: the program that starts the server, run in its folder
+  command?: string; // harness only: the program that starts the server (node, python3, npx, uvx ...)
   args?: string[]; // harness only: its arguments, one each, with no shell
+  cwd?: string; // harness only: the folder mcps/<agent>/<cwd>/ it runs in and ships with; without one it runs in the family folder
   url?: string; // not set for stdio
   clientHeaders?: string[]; // not set for stdio
   serverEnv?: string[]; // not set when external
@@ -21,12 +22,12 @@ export interface Skill {
   envValues?: Record<string, string>; // UI only: the values are kept in the keys folder, never in family.json
 }
 
-/** Family level: when `event` happens, run the command `action` (with sh -c). */
+/** Of an agent: when `event` happens to it, run the command `action` (with sh -c). */
 export interface Hook {
-  id: string; // names the hook; its environment variable values are kept under it
+  id: string; // names the hook within its agent; its environment variable values are kept under it
   event: string;
   action: string; // the command
-  cwd?: string; // the folder hooks/<cwd>/ it runs in and ships with; without one it runs in the family folder
+  cwd?: string; // the folder hooks/<agent>/<cwd>/ it runs in and ships with; without one it runs in the family folder
   env?: string[]; // names of the environment variables the command needs
   envValues?: Record<string, string>; // UI only: the values are kept in the keys folder, never in family.json
 }
@@ -39,6 +40,7 @@ export interface Agent {
   position: { x: number; y: number };
   mcps: McpEntry[];
   skills: Skill[];
+  hooks: Hook[]; // run in the order listed, for each event of this agent
   "sub-agents": Agent[];
   /** Lives in prompts/<id>.md, not in family.json. */
   prompt?: string;
@@ -51,5 +53,4 @@ export interface Family {
   name: string;
   familyVersion: string; // read-only here: the backend raises it when a saved family is saved again
   agents: Agent;
-  hooks: Hook[]; // run in the order listed, for each event
 }

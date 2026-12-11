@@ -3,11 +3,15 @@ import { AlertTriangle, Check, Loader2, X } from "lucide-react";
 import { ApiError, type OnEvent } from "../api";
 import type { Agent } from "../types/family";
 import type { Issue } from "../types/issue";
+import { findAgent } from "../state/tree";
 
 export interface Stage { id: string; state: "running" | "done" | "warning" | "error"; note?: string }
 export type AgentState = "running" | "ok" | "warning" | "error";
+/** One MCP server or hook command while it is started or read: `detail` is what is being started, then what was seen. */
+export interface Ready { kind: "mcp" | "hook"; agentId: string; id: string; state: AgentState; message?: string; detail?: string }
 export interface Run {
   stages: Stage[]; warnings: string[]; error: string | null; running: boolean;
+  ready: Ready[]; // the servers and hook commands of the readiness stage, in the order they first reported
   issues: Issue[]; // where each problem of the error is, when the backend says
   tree: Agent | null; // the family's agents, once family.json has been read
   agents: Record<string, AgentState>; // per agent, while the agents are checked
@@ -19,8 +23,8 @@ const LABELS: Record<string, string> = {
   extract: "Unpacking files",
   schema: "Checking family.json",
   agents: "Checking agents",
-  hooks: "Checking hooks",
   keys: "Checking values",
+  readiness: "Starting servers and checking commands",
   workspace: "Checking disk space",
   promote: "Saving the family",
   check: "Checking the family",
@@ -31,7 +35,7 @@ const LABELS: Record<string, string> = {
   topics: "Setting topics",
 };
 
-const FRESH: Run = { stages: [], warnings: [], error: null, running: false, issues: [], tree: null, agents: {}, log: [] };
+const FRESH: Run = { stages: [], warnings: [], error: null, running: false, ready: [], issues: [], tree: null, agents: {}, log: [] };
 
 /** Progress of a streamed operation. `go` runs it and feeds the events into `run`. */
 export function useRun() {
@@ -58,7 +62,16 @@ export function useRun() {
         const state = data.state === "warning" ? "warning" : data.state;
         return { ...r, agents: { ...r.agents, [data.id]: state }, log: data.message ? log(`${data.id}: ${data.message}`, "err") : r.log };
       }
-      if (event === "hook") return data.message ? { ...r, log: log(`${data.id}: ${data.message}`, "err") } : r;
+      if (event === "ready") {
+        const item = data as Ready;
+        const same = (x: Ready) => x.kind === item.kind && x.agentId === item.agentId && x.id === item.id;
+        const known = r.ready.some(same);
+        const text = item.message ? `${item.id}: ${item.message.split("\n")[0]}` : "";
+        return {
+          ...r, ready: known ? r.ready.map((x) => (same(x) ? item : x)) : [...r.ready, item],
+          log: item.state === "error" && text ? log(text, "err") : r.log,
+        };
+      }
       return r;
     });
   };
@@ -76,16 +89,38 @@ export function useRun() {
   return { run, go, reset: () => setRun(FRESH) };
 }
 
+const icon = (state: AgentState | Stage["state"]) =>
+  state === "running" ? <Loader2 size={13} className="spin" /> : state === "error" ? <X size={13} /> : state === "warning" ? <AlertTriangle size={13} /> : <Check size={13} />;
+
+/** The servers and hook commands being checked, one row each: who, then what is being started or what was seen. */
+function ReadyRows({ run }: { run: Run }) {
+  return (
+    <ul className="ready">
+      {run.ready.map((r) => {
+        const owner = (run.tree && r.agentId ? findAgent(run.tree, r.agentId)?.name : null) || r.agentId || "";
+        return (
+          <li key={`${r.kind}:${r.agentId ?? ""}:${r.id}`} className={r.state}>
+            {icon(r.state)}
+            <span className="who">{owner} › {r.kind === "hook" ? `hook ${r.id}` : r.id}</span>
+            {r.detail && <em title={r.detail}>{r.detail}</em>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export function StageList({ run }: { run: Run }) {
   if (run.stages.length === 0 && !run.error && !run.running) return null;
   return (
     <div className="stages">
       <ul>
         {run.stages.map((s) => (
-          <li key={s.id} className={s.state}>
-            {s.state === "running" ? <Loader2 size={13} className="spin" /> : s.state === "error" ? <X size={13} /> : s.state === "warning" ? <AlertTriangle size={13} /> : <Check size={13} />}
+          <li key={s.id} className={`${s.state} ${s.id === "readiness" && run.ready.length > 0 ? "has-rows" : ""}`}>
+            {icon(s.state)}
             <span>{LABELS[s.id] ?? s.id}</span>
             {s.note && <em>{s.note}</em>}
+            {s.id === "readiness" && run.ready.length > 0 && <ReadyRows run={run} />}
           </li>
         ))}
       </ul>

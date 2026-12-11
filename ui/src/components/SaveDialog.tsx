@@ -14,6 +14,7 @@ interface Saved { name: string; familyVersion: string; bumped: boolean; changed:
 export default function SaveDialog({ name, editing, onClose }: { name: string; editing: boolean; onClose: (saved: boolean, issue?: Issue) => void }) {
   const flush = useStore((s) => s.flush);
   const draft = useStore((s) => s.draft);
+  const showIssues = useStore((s) => s.showIssues);
   const { run, go } = useRun();
   const [bump, setBump] = useState<Bump>("patch");
   const [started, setStarted] = useState(!editing); // a first save has nothing to choose
@@ -31,6 +32,8 @@ export default function SaveDialog({ name, editing, onClose }: { name: string; e
   }, [started]);
 
   const finished = result !== null || (!run.running && run.error !== null);
+  /** Close the dialog; what a save found stays marked (until the next edit), and `issue` is where to go. */
+  const close = (saved: boolean, issue?: Issue) => { if (!saved) showIssues(run.issues); onClose(saved, issue); };
   return (
     <div className="overlay">
       <div className="dialog wide-ish" role="dialog">
@@ -55,7 +58,7 @@ export default function SaveDialog({ name, editing, onClose }: { name: string; e
               <ul className="save-issues">
                 {run.issues.map((i, k) => (
                   <li key={k} className={i.severity}>
-                    <button title="Show where" onClick={() => onClose(false, i)}>
+                    <button title="Show where" onClick={() => close(false, i)}>
                       {i.severity === "error" ? <X size={13} /> : <AlertTriangle size={13} />}
                       <span><span className="where">{where(i, draft)}</span><br /><span className="what">{sentence(i.message)}</span></span>
                     </button>
@@ -71,7 +74,7 @@ export default function SaveDialog({ name, editing, onClose }: { name: string; e
             )}
             {run.error && <p className="hint">{run.issues.length > 0 ? "Click a problem to go to it. Your draft is untouched." : "Your draft is untouched. Fix the problem and save again."}</p>}
             <div className="dialog-actions">
-              <button className="btn primary" disabled={!finished} onClick={() => onClose(result !== null)}>
+              <button className="btn primary" disabled={!finished} onClick={() => close(result !== null)}>
                 {result ? "Done" : "Close"}
               </button>
             </div>

@@ -79,25 +79,15 @@ async def upload_item(
     item_id: ItemId,
     files: list[UploadFile],
 ) -> Uploaded:
-    """Upload a skill or MCP server folder for an agent, replacing an earlier upload.
+    """Upload a skill, MCP server or hook folder for an agent, replacing an earlier upload. `kind`
+    is skills, mcps or hooks; `item_id` is the skill's id, or the `cwd` of the server or hook.
 
     Multipart, one `files` part per file named by its relative path ("my-skill/SKILL.md"); the
-    top folder name is dropped. A skill needs a SKILL.md at its top. Only writes files: the UI
-    lists the item in family.json through autosave.
+    top folder name is dropped. A skill needs a SKILL.md at its top; nothing else is checked.
+    Only writes files: the UI lists the item in family.json through autosave.
     """
     named = [(f.filename or "", f.file) for f in files]
     return Uploaded(files=uploads.put(name, agent_id, kind, item_id, named))
-
-
-@router.put("/{name}/hooks/{cwd}", response_model=Uploaded)
-async def upload_hook(name: Name, cwd: ItemId, files: list[UploadFile]) -> Uploaded:
-    """Upload the folder a hook runs in (its `cwd` in family.json), replacing an earlier one.
-
-    Multipart like the skill upload; any files, nothing inside is checked. Only writes files:
-    the UI lists the hook in family.json through autosave.
-    """
-    named = [(f.filename or "", f.file) for f in files]
-    return Uploaded(files=uploads.put_hook(name, cwd, named))
 
 
 @router.post("/{name}/merge/preview", response_model=MergePreview)
@@ -123,7 +113,8 @@ async def save_draft_as_family(
 ) -> StreamingResponse:
     """Check the draft completely and turn it into a saved family, streaming the progress.
 
-    Events: stage (schema, agents, hooks, keys, workspace, promote), tree, agent, check, warning, then one
+    Events: stage (schema, agents, keys, readiness, workspace, promote), tree, agent, check,
+    ready, warning, then one
     `done` ({name, version, bumped, changed}) or one `error`. The draft is deleted on success and
     left as it is on failure. `bump` (patch, minor or major) applies only when a saved family of
     this name exists and the draft changed it; the first save keeps the draft's version.

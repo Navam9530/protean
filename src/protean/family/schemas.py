@@ -63,7 +63,9 @@ def _repeated(keys: list) -> list[int]:
     return [i for i, key in enumerate(keys) if keys.count(key) > 1]
 
 
-EXTERNAL_MCP = "external MCP servers cannot set transport, command, args or serverEnv"
+EXTERNAL_MCP = (
+    "external MCP servers cannot set transport, command, args, cwd or serverEnv"
+)
 
 
 class McpEntry(_Strict):
@@ -75,7 +77,10 @@ class McpEntry(_Strict):
     command: str | None = Field(
         default=None, validate_default=True
     )  # harness only: the program that starts the server
-    args: list[str] | None = None  # harness only: its arguments, in its folder
+    args: list[str] | None = None  # harness only: its arguments
+    cwd: str | None = (
+        None  # harness only: the folder mcps/<agent>/<cwd>/ it runs in and ships with
+    )
     url: str | None = Field(default=None, validate_default=True)  # not for stdio
     client_headers: list[str] | None = Field(
         default=None, alias="clientHeaders"
@@ -121,6 +126,15 @@ class McpEntry(_Strict):
         if info.data.get("managed_by") == "external" and v is not None:
             raise ValueError(EXTERNAL_MCP)
         return v
+
+    @field_validator("cwd")
+    @classmethod
+    def _cwd(cls, v: str | None, info: ValidationInfo) -> str | None:
+        if v is None:
+            return v
+        if info.data.get("managed_by") == "external":
+            raise ValueError(EXTERNAL_MCP)
+        return check_id(v)
 
     @field_validator("url")
     @classmethod
@@ -176,10 +190,11 @@ class Skill(_Strict):
 
 
 class Hook(_Strict):
-    """A family-level hook: when `event` happens, run `action`, a shell command (`sh -c`). `cwd`
-    is the folder under hooks/ that the command runs in and that ships with the family; a hook
-    without one runs in the family folder. `env` is the names of the environment variables the
-    command needs (the values are kept in the keys folder, never here), by the hook's id."""
+    """A hook of an agent: when `event` happens to this agent, run `action`, a shell command
+    (`sh -c`). `cwd` is the folder hooks/<agent>/<cwd>/ that the command runs in and that ships
+    with the family; a hook without one runs in the family folder. `env` is the names of the
+    environment variables the command needs (the values are kept in the keys folder, never here),
+    by the agent and the hook's id."""
 
     id: str
     event: str
@@ -220,6 +235,7 @@ class Agent(_Strict):
     description: str = ""
     mcps: list[McpEntry] = []
     skills: list[Skill] = []
+    hooks: list[Hook] = []  # run in the order listed, for each event of this agent
     sub_agents: list[Agent] = Field(default=[], alias="sub-agents")
 
     @field_validator("id")
@@ -247,6 +263,26 @@ class Agent(_Strict):
             )
         return v
 
+    @field_validator("hooks")
+    @classmethod
+    def _hooks(cls, v: list[Hook]) -> list[Hook]:
+        ids = [h.id for h in v]
+        repeated = _repeated(ids)
+        if repeated:
+            raise PydanticCustomError(
+                "duplicate",
+                "two hooks share the id “{id}”",
+                {"id": ids[repeated[0]], "indexes": repeated},
+            )
+        repeated = _repeated([(h.event, h.action, h.cwd) for h in v])
+        if repeated:
+            raise PydanticCustomError(
+                "duplicate",
+                "lists the same event, command and folder twice",
+                {"indexes": repeated},
+            )
+        return v
+
     @field_validator("sub_agents")
     @classmethod
     def _sub_agent_names(cls, v: list[Agent]) -> list[Agent]:
@@ -270,27 +306,6 @@ class Family(_Strict):
         alias="familyVersion"
     )  # separates chats; see family/version.py
     agents: Agent
-    hooks: list[Hook] = []  # run in the order listed, for each event
-
-    @field_validator("hooks")
-    @classmethod
-    def _hooks(cls, v: list[Hook]) -> list[Hook]:
-        ids = [h.id for h in v]
-        repeated = _repeated(ids)
-        if repeated:
-            raise PydanticCustomError(
-                "duplicate",
-                "two hooks share the id “{id}”",
-                {"id": ids[repeated[0]], "indexes": repeated},
-            )
-        repeated = _repeated([(h.event, h.action, h.cwd) for h in v])
-        if repeated:
-            raise PydanticCustomError(
-                "duplicate",
-                "lists the same event, command and folder twice",
-                {"indexes": repeated},
-            )
-        return v
 
     @field_validator("schema_version")
     @classmethod

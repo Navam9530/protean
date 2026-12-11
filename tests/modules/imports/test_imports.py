@@ -110,15 +110,14 @@ def test_import_streams_stages_then_agents_then_done(client) -> None:
         ("schema", "done"),
         ("agents", "running"),
         ("agents", "done"),
-        ("hooks", "running"),
-        ("hooks", "done"),
     ]
     names = [e for e, _ in events]
     assert names.index("tree") < names.index("agent")  # the tree arrives first
     assert names.count("done") == 1 and names[-1] == "done"
     checks = [(d["id"], d["check"], d["state"]) for e, d in events if e == "check"]
     assert ("lead", "prompt", "ok") in checks and ("reviewer", "mcps", "ok") in checks
-    assert len(checks) == 6  # 2 agents x prompt, skills, mcps
+    assert ("reviewer", "hooks", "ok") in checks
+    assert len(checks) == 8  # 2 agents x prompt, skills, mcps, hooks
     agents = [(d["id"], d["state"]) for e, d in events if e == "agent"]
     assert agents == [
         ("lead", "running"),
@@ -199,6 +198,7 @@ def test_import_rejects_missing_prompt_skill_and_mcp_folders(client) -> None:
             "transport": "stdio",
             "command": "python3",
             "args": ["server.py"],
+            "cwd": "files",
         }
     ]
     files: dict[str, str | bytes] = {
@@ -210,6 +210,16 @@ def test_import_rejects_missing_prompt_skill_and_mcp_folders(client) -> None:
     message = error["message"]
     for path in ("prompts/reviewer.md", "skills/lead/pr-review/", "mcps/lead/files/"):
         assert path in message
+
+
+def test_import_rejects_a_skill_folder_without_a_skill_md(client) -> None:
+    fam = family()
+    fam["agents"]["skills"] = [{"id": "pr-review"}]
+    files = good_files(**{"skills/lead/pr-review/notes.md": "x"})
+    files["family.json"] = json.dumps(fam)
+    error = failed(do_import(client, files))
+    assert error["code"] == "invalid_family"
+    assert "skills/lead/pr-review/SKILL.md" in error["message"]
 
 
 def test_external_mcp_needs_no_folder(client) -> None:
@@ -304,6 +314,7 @@ def test_import_accepts_present_skill_and_mcp_folders(client) -> None:
             "transport": "stdio",
             "command": "python3",
             "args": ["server.py"],
+            "cwd": "files",
         }
     ]
     files = good_files(

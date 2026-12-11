@@ -52,7 +52,7 @@ class Tool(CamelModel):
 
 
 class _Event(CamelModel):
-    """The envelope. `turn_id` is absent on chatStart and chatEnd, and on a compaction that
+    """The envelope. `turn_id` is absent on agentStart and agentEnd, and on a compaction that
     happens outside a turn."""
 
     model_config = ConfigDict(extra="allow")
@@ -63,12 +63,19 @@ class _Event(CamelModel):
     event: str  # the name below, as the key of EVENTS
 
 
-class ChatStart(_Event):
+class AgentStart(_Event):
+    """An instance of the agent was created: spawned or forked by its parent, or, for the root,
+    the chat started. `resumed`: it is brought back, not new (the chat was stopped or Protean
+    was closed, and it is continued)."""
+
     resumed: bool
 
 
-class ChatEnd(ChatStart):
-    reason: Literal["stopped", "appClosed"]
+class AgentEnd(AgentStart):
+    """The instance is gone: its parent released it (`released`), the chat was stopped
+    (`stopped`) or Protean was closed (`appClosed`)."""
+
+    reason: Literal["released", "stopped", "appClosed"]
     duration_ms: int
 
 
@@ -133,8 +140,8 @@ class PostCompact(PreCompact):
 
 
 EVENTS: dict[str, type[_Event]] = {
-    "chatStart": ChatStart,
-    "chatEnd": ChatEnd,
+    "agentStart": AgentStart,
+    "agentEnd": AgentEnd,
     "turnStart": TurnStart,
     "turnEnd": TurnEnd,
     "textStart": TextStart,

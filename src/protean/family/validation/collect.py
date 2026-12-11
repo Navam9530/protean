@@ -36,9 +36,9 @@ def schema_issues(family: Any) -> list[Issue]:
 
 
 def file_issues(folder: Path, family: dict, prompts: bool = False) -> list[Issue]:
-    """Folders that family.json lists and `folder` lacks: a skill's, a harness-managed MCP
-    server's and a hook's. With `prompts`, prompt files too (a draft writes them on every autosave,
-    so only a save looks for them)."""
+    """Folders that family.json lists and `folder` lacks: a skill's (and the SKILL.md in it), and
+    the `cwd` folder of a harness-managed MCP server and of a hook. With `prompts`, prompt files
+    too (a draft writes them on every autosave, so only a save looks for them)."""
     found: list[Issue] = []
 
     def lacks(message: str, **where: Any) -> None:
@@ -57,38 +57,43 @@ def file_issues(folder: Path, family: dict, prompts: bool = False) -> list[Issue
                 agent_id=agent_id,
                 field="prompt",
             )
-        for kind, key in (("skill", "skills"), ("mcp", "mcps")):
+        for item in agent.get("skills") or []:
+            item_id = item.get("id") if isinstance(item, dict) else None
+            if not _ok(agent_id, item_id):
+                continue
+            where = folder / "skills" / str(agent_id) / str(item_id)
+            if not where.is_dir():
+                message = "The skill’s folder (with its SKILL.md) is not uploaded yet."
+            elif not (where / "SKILL.md").is_file():
+                message = "The skill’s folder has no SKILL.md."
+            else:
+                continue
+            lacks(
+                message,
+                kind="skill",
+                agent_id=agent_id,
+                item_id=item_id,
+                field="folder",
+            )
+        for kind, key in (("mcp", "mcps"), ("hook", "hooks")):
             for item in agent.get(key) or []:
                 if not isinstance(item, dict) or (
                     kind == "mcp" and item.get("managedBy") != "harness"
                 ):
                     continue  # an external MCP server has no folder
-                item_id = item.get("id")
+                cwd = item.get("cwd")
                 if (
-                    _ok(agent_id, item_id)
-                    and not (folder / key / str(agent_id) / str(item_id)).is_dir()
+                    cwd
+                    and _ok(agent_id, cwd)
+                    and not (folder / key / str(agent_id) / str(cwd)).is_dir()
                 ):
-                    what = (
-                        "The skill’s folder (with its SKILL.md)"
-                        if kind == "skill"
-                        else "The server’s folder"
-                    )
                     lacks(
-                        f"{what} is not uploaded yet.",
+                        f"The folder {key}/{agent_id}/{cwd}/ is not uploaded yet.",
                         kind=kind,
                         agent_id=agent_id,
-                        item_id=item_id,
-                        field="folder",
+                        item_id=item.get("id"),
+                        field="cwd",
                     )
-    for hook in family.get("hooks") or []:
-        cwd = hook.get("cwd") if isinstance(hook, dict) else None
-        if cwd and _ok(cwd) and not (folder / "hooks" / cwd).is_dir():
-            lacks(
-                f"The folder hooks/{cwd}/ is not uploaded yet.",
-                kind="hook",
-                item_id=hook.get("id"),
-                field="cwd",
-            )
     return found
 
 
@@ -139,23 +144,25 @@ def advice(family: dict, prompts: dict[str, str]) -> list[Issue]:
             note("description", f"Add a description: {why}.")
         if not (prompts.get(agent_id or "") or "").strip():
             note("prompt", "No prompt yet: the agent has no instructions.")
-    hooks = [h for h in family.get("hooks") or [] if isinstance(h, dict)]
-    shared = integrity.shared_groups(
-        (h.get("id", ""), h.get("event", ""), h.get("action", ""), h.get("cwd"))
-        for h in hooks
-    )
-    for group in shared:
-        for hook_id, _ in group:
-            others = ", ".join(f"“{i}”" for i, _ in group if i != hook_id)
-            found.append(
-                Issue(
-                    severity="warning",
-                    kind="hook",
-                    item_id=hook_id or None,
-                    field="action",
-                    message=f"Runs the same command as {others} for another event: it gets a different event each time.",
+    for agent in agent_dicts(family):
+        hooks = [h for h in agent.get("hooks") or [] if isinstance(h, dict)]
+        shared = integrity.shared_groups(
+            (h.get("id", ""), h.get("event", ""), h.get("action", ""), h.get("cwd"))
+            for h in hooks
+        )
+        for group in shared:
+            for hook_id, _ in group:
+                others = ", ".join(f"“{i}”" for i, _ in group if i != hook_id)
+                found.append(
+                    Issue(
+                        severity="warning",
+                        kind="hook",
+                        agent_id=agent.get("id"),
+                        item_id=hook_id or None,
+                        field="action",
+                        message=f"Runs the same command as {others} for another event: it gets a different event each time.",
+                    )
                 )
-            )
     return found
 
 

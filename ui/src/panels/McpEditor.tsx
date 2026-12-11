@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, FolderUp, Plug, Plus, Trash2, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Plug, Plus, Trash2, X } from "lucide-react";
 import { uploadItem } from "../backend";
 import { skippedNote } from "../api";
 import { useStore } from "../state/store";
+import { findAgent } from "../state/tree";
+import { slugify } from "../state/family";
 import { mark, ofField, ofItem, worst } from "../state/issues";
 import type { McpEntry } from "../types/family";
 import type { Issue } from "../types/issue";
+import FolderButton from "../components/FolderButton";
 import Issues from "../components/Issues";
 import Req from "../components/Req";
 import RevealButton from "../components/RevealButton";
@@ -13,7 +16,7 @@ import KeyValueEditor from "./KeyValueEditor";
 import TagInput from "./TagInput";
 
 /** The fields the form shows one by one; an issue about anything else is about the server as a whole. */
-const FIELDS = ["id", "transport", "command", "args", "url", "clientHeaders", "serverEnv", "disabledTools", "toolAliases", "folder"];
+const FIELDS = ["id", "transport", "command", "args", "url", "clientHeaders", "serverEnv", "disabledTools", "toolAliases", "cwd"];
 
 /** One MCP server. Its form is in three parts: how Protean runs the server (harness-managed only),
  * how a client connects to it, and which of its tools the agent may use. `issues` are the backend's
@@ -26,21 +29,30 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
   const [open, setOpen] = useState(startOpen);
   const [uploaded, setUploaded] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const card = useRef<HTMLDivElement>(null);
   useEffect(() => { // a click on an issue in the save dialog
     if (focus?.kind === "mcp" && focus.agentId === agentId && focus.itemId === mcp.id) { setOpen(true); card.current?.scrollIntoView({ block: "nearest" }); }
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const at = (field: string, name?: string) => ofField(issues, field, name);
 
-  async function upload(files: File[]) {
+  /** Upload the folder first, then name it in the server (autosave writes family.json). The folder's
+   * name is the folder's name in the family: choosing the same name replaces it, and servers may share one. */
+  async function pick(files: File[]) {
     if (!files.length) return;
+    const cwd = slugify(files[0].webkitRelativePath.split("/")[0]);
     setProblem(null);
+    if (!cwd) return setProblem("The folder name must contain letters or digits.");
+    setBusy(true);
     try {
       await useStore.getState().ensureDraft(); // the folder goes into the draft, which is made on the first change
-      const out = await uploadItem(draft, agentId, "mcps", mcp.id, files);
+      const out = await uploadItem(draft, agentId, "mcps", cwd, files);
       setUploaded(`${out.files} files uploaded. ${skippedNote(out.skipped)}`.trim());
+      const now = findAgent(useStore.getState().draft!.agents, agentId)?.mcps ?? [];
+      useStore.getState().updateAgent(agentId, { mcps: now.map((m) => (m.id === mcp.id ? { ...m, cwd } : m)) });
       void useStore.getState().refreshIssues(); // the folder is there now
     } catch (e) { setProblem((e as Error).message); }
+    setBusy(false);
   }
   const external = mcp.managedBy === "external";
   const stdio = !external && mcp.transport === "stdio";
@@ -70,7 +82,7 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
         <Plug size={14} color="var(--accent)" />
         <span className="nm">{mcp.id || "untitled"}</span>
         <span className="tag">{external ? "external" : `harness · ${mcp.transport}`}</span>
-        {!external && <RevealButton size={13} name={draft} kind="mcps" agentId={agentId} itemId={mcp.id} />}
+        {!external && mcp.cwd && <RevealButton size={13} name={draft} kind="mcps" agentId={agentId} itemId={mcp.cwd} />}
         <button className="btn ghost icon" style={{ width: 24, height: 24 }} onClick={(e) => { e.stopPropagation(); onRemove(); }}><Trash2 size={13} /></button>
       </div>
       {open && (
@@ -105,7 +117,7 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
                 <label>Command <Req /></label>
                 <input className={`input mono ${mark(at("command")) || ((mcp.command ?? "").trim() ? "" : "todo")}`} placeholder="node" value={mcp.command ?? ""}
                   onChange={(e) => onChange({ ...mcp, command: e.target.value })} />
-                <span className="hint">The program that starts the server. It runs in the server folder below, so name the interpreter: <code>node</code>, <code>python3</code>, <code>uv</code>.</span>
+                <span className="hint">The program that starts the server, such as <code>npx</code>, <code>uvx</code>, <code>node</code> or <code>python3</code>. It runs in the folder below if you add one, otherwise in the family folder.</span>
                 <Issues list={at("command")} />
               </div>
               <div className={`field ${mark(at("args"))}`}>
@@ -126,16 +138,19 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
                   onChange={(serverEnv, serverEnvValues) => onChange({ ...mcp, serverEnv, serverEnvValues })} />
                 <span className="hint">The names go into family.json. The values stay on this device, in your keys folder, and are never published.</span>
               </div>
-              <div className={`field ${mark(at("folder"))}`}>
-                <label>Server folder <Req /></label>
-                <label className="btn" style={{ width: "fit-content" }}>
-                  <FolderUp size={14} /> Upload folder
-                  <input type="file" hidden
-                    // @ts-expect-error webkitdirectory is not in the DOM typings
-                    webkitdirectory="" onChange={(e) => { void upload(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-                </label>
-                <span className="hint">{uploaded ?? "Required to save a harness-managed server. Set the id first: it names the folder."}</span>
-                <Issues list={at("folder")} />
+              <div className={`field ${mark(at("cwd"))}`}>
+                <label>Folder</label>
+                {mcp.cwd ? (
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <code>mcps/{agentId}/{mcp.cwd}/</code>
+                    <FolderButton label="Replace folder" busy={busy} onPick={(f) => void pick(f)} />
+                    <button className="btn ghost" onClick={() => onChange({ ...mcp, cwd: undefined })}>Remove folder</button>
+                  </div>
+                ) : (
+                  <div><FolderButton label="Add a folder" busy={busy} onPick={(f) => void pick(f)} /></div>
+                )}
+                <span className="hint">{uploaded ?? "Optional, for a server you wrote yourself: the command runs in this folder, and its files are published with the family. A published server needs only its command. Choosing a folder with the same name as an existing one replaces it."}</span>
+                <Issues list={at("cwd")} />
                 {problem && <div className="mp-error">{problem}</div>}
               </div>
             </>
