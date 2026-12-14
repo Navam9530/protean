@@ -1,8 +1,8 @@
 """Reaching a family's MCP servers: they answer, or the person is told exactly why not.
 
 The servers are real: a stdlib one of the old era and one built with the SDK that speaks the new
-era (tests/runtime/servers/), and small failing ones. The SDK's HTTP client cannot be mocked with
-respx (it is not httpx), so the remote cases talk to a server on a local port.
+era (tests/runtime/servers/), and small failing ones. The remote cases talk to a server on a local
+port, as a family's own server does, rather than to a mock: what they check is what really arrives.
 """
 
 import asyncio
@@ -348,6 +348,12 @@ ANSWERS: dict[str, tuple[int, dict[str, str], bytes]] = {
         b"",
     ),
     "/401": (401, {}, b'{"error": "Bad credentials"}'),
+    "/401-known": (401, {}, b""),
+    "/.well-known/oauth-protected-resource/401-known": (
+        200,
+        {"Content-Type": "application/json"},
+        b'{"resource": "https://x/401-known", "authorization_servers": ["https://auth.example"]}',
+    ),
     # what the Notion MCP server answers; -32001 is also the code the SDK uses for "timed out"
     "/401-rpc": (
         401,
@@ -418,8 +424,14 @@ def answers() -> Iterator[str]:
         (
             "/401-oauth",
             {},
-            "url",
-            "Answered 401: the server wants a sign-in. Protean does not do an OAuth sign-in: put a token in an Authorization header.",
+            "oauth",
+            "Answered 401: this server needs a sign-in. Use Sign in on the server.",
+        ),
+        (  # no pointer in the answer, but the metadata is where the spec says it is
+            "/401-known",
+            {},
+            "oauth",
+            "Answered 401: this server needs a sign-in. Use Sign in on the server.",
         ),
         (
             "/401",

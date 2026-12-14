@@ -4,9 +4,9 @@ import json
 import stat
 import zipfile
 
-import httpx
+import httpx2
+import httpx2_respx
 import pytest
-import respx
 from helpers import Events, family, good_files, make_zip, parse_events
 
 from protean import config
@@ -42,8 +42,8 @@ def do_import(
 ) -> Events:
     """Run an import and return its events."""
     content = files if isinstance(files, bytes) else make_zip(files, top)
-    with respx.mock as m:
-        m.get(ZIPBALL).mock(return_value=httpx.Response(200, content=content))
+    with httpx2_respx.mock as m:
+        m.get(ZIPBALL).mock(return_value=httpx2.Response(200, content=content))
         r = client.post("/api/imports/github/me/code-crew")
     assert r.status_code == 200, r.text
     return parse_events(r.text)
@@ -51,9 +51,9 @@ def do_import(
 
 def test_import_downloads_the_chosen_version(client) -> None:
     content = make_zip(good_files(), "me-code-crew-abc123")
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         route = m.get(f"{ZIPBALL}/v1.0.0").mock(
-            return_value=httpx.Response(200, content=content)
+            return_value=httpx2.Response(200, content=content)
         )
         r = client.post("/api/imports/github/me/code-crew", json={"version": "v1.0.0"})
     assert route.called
@@ -61,7 +61,7 @@ def test_import_downloads_the_chosen_version(client) -> None:
 
 
 def test_import_of_unknown_version_fails_with_not_found(client, home) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get(f"{ZIPBALL}/v9").respond(404, json={})
         r = client.post("/api/imports/github/me/code-crew", json={"version": "v9"})
     events = parse_events(r.text)
@@ -171,8 +171,8 @@ def test_warnings_are_streamed_and_end_the_agents_stage_with_a_warning(client) -
 def test_a_client_that_goes_away_leaves_no_folder(client, home) -> None:
     async def abandon() -> None:
         content = make_zip(good_files())
-        with respx.mock as m:
-            m.get(ZIPBALL).mock(return_value=httpx.Response(200, content=content))
+        with httpx2_respx.mock as m:
+            m.get(ZIPBALL).mock(return_value=httpx2.Response(200, content=content))
             events = importer.import_repo("me", "code-crew")
             async for event, data in events:
                 if (event, data.get("id"), data.get("state")) == (
@@ -497,7 +497,7 @@ def test_import_rejects_oversized_download(client, monkeypatch) -> None:
 
 
 def test_import_of_unknown_repo(client) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get(ZIPBALL).respond(404, json={})
         r = client.post("/api/imports/github/me/code-crew")
     assert failed(parse_events(r.text))["code"] == "repo_not_found"

@@ -38,6 +38,7 @@ PING_RESPONSE = {"app": "protean"}
 GITHUB_CLIENT_ID = "Ov23licFzZUlfSOQC8iY"
 GITHUB_SCOPES = ("public_repo",)
 GITHUB_MIN_POLL_INTERVAL = 1.0
+GITHUB_REFRESH_MARGIN = 60  # seconds: an access token that ends sooner than this is renewed before it is used
 
 SCHEMA_VERSION = 1  # the only family.json schema this Protean understands
 SCHEMA_URL = "https://agentsmp.com/schemas/family/v1.json"
@@ -54,6 +55,9 @@ MAX_FILES = 500
 # files. Dependencies and caches are installed on the user's machine, never shipped.
 IGNORED_NAMES = (".git", "node_modules", "__pycache__", ".venv", ".DS_Store")
 MAX_README_CHARS = 200_000
+SKILL_MD_READ_BYTES = (
+    64_000  # how much of a SKILL.md is read for its front matter and first line
+)
 DRAFT_DISK_FACTOR = 2  # a draft may hold removed items up to this many times the limits
 
 # Readiness: starting a family's MCP servers and reading its hook commands before a save. The numbers
@@ -64,4 +68,17 @@ REMOTE_PROBES_AT_ONCE = 20  # external servers, checked at the same time
 STDERR_LINES = 20  # how much of a failed server's last output goes into the message
 STOP_GRACE = (
     3  # seconds a server we started gets to exit after SIGTERM, before it is killed
+)
+
+# Signing in to MCP servers (OAuth). CLIENT_METADATA_URL is where Protean's client ID metadata
+# document is published: https://navam9530.github.io/protean/oauth/client-metadata.json, in Phase 3
+# with the docs. Until it is set, a server is signed in to by registering Protean with it (as
+# Claude Code does when it has no document), or with the client id the person gives.
+CLIENT_METADATA_URL: str | None = None
+OAUTH_CALLBACK_PATH = (
+    "/callback"  # the path of the local address the browser is sent back to
+)
+OAUTH_SIGNIN_TIMEOUT = 300  # seconds a person has to finish signing in, in the browser
+HEADERS_HELPER_TIMEOUT = (
+    10  # seconds a headersHelper command gets (Claude Code's limit)
 )

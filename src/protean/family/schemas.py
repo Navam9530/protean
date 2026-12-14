@@ -9,6 +9,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
 from pydantic import (
     BaseModel,
@@ -68,6 +69,52 @@ EXTERNAL_MCP = (
 )
 
 
+class McpOAuth(_Strict):
+    """How to sign in to an http MCP server: Claude Code's `oauth` block. Every part is optional, as
+    a server that registers clients by itself needs none. `clientId` is for a server that does not
+    (the client's secret, if it has one, is kept with the entry's other values, never here).
+    `callbackPort` fixes the port the browser is sent back to, for a client registered with a fixed
+    address. `scopes` is what to ask for, one string with spaces, instead of what the server says.
+    `authServerMetadataUrl` is where to read the sign-in server's metadata instead of where the
+    specs put it (a server whose standard address errors, or a proxy that serves it): the scopes
+    that document lists are then asked for, unless `scopes` says otherwise."""
+
+    client_id: str | None = Field(default=None, alias="clientId")
+    callback_port: int | None = Field(
+        default=None, alias="callbackPort", ge=1024, le=65535
+    )
+    scopes: str | None = None
+    auth_server_metadata_url: str | None = Field(
+        default=None, alias="authServerMetadataUrl"
+    )
+
+    @field_validator("auth_server_metadata_url")
+    @classmethod
+    def _https(cls, v: str | None) -> str | None:
+        if v is None:
+            return v
+        parts = urlsplit(v)
+        here = parts.scheme == "http" and parts.hostname in (
+            "localhost",
+            "127.0.0.1",
+            "::1",
+        )  # a server on this machine, as everywhere else a sign-in goes
+        if (
+            (parts.scheme != "https" and not here)
+            or not parts.hostname
+            or any(c.isspace() for c in v)
+        ):
+            raise ValueError("must be an https address")
+        return v
+
+    @field_validator("client_id", "scopes")
+    @classmethod
+    def _not_blank(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("must not be blank")
+        return v
+
+
 class McpEntry(_Strict):
     id: str
     managed_by: Literal["harness", "external"] = Field(alias="managedBy")
@@ -88,6 +135,10 @@ class McpEntry(_Strict):
     server_env: list[str] | None = Field(
         default=None, alias="serverEnv"
     )  # harness only
+    oauth: McpOAuth | None = None  # http only: how to sign in
+    headers_helper: str | None = Field(
+        default=None, alias="headersHelper"
+    )  # http only: a command that prints the headers to send, as a JSON object
     disabled_tools: list[str] | None = Field(default=None, alias="disabledTools")
     tool_aliases: dict[str, str] | None = Field(default=None, alias="toolAliases")
 
@@ -170,6 +221,38 @@ class McpEntry(_Strict):
             raise ValueError(EXTERNAL_MCP)
         return _names(v, ENV_NAME_PATTERN, ENV_RULE)
 
+    @field_validator("oauth", "headers_helper")
+    @classmethod
+    def _http_only(cls, v: object, info: ValidationInfo) -> object:
+        stdio = (
+            info.data.get("managed_by") == "harness"
+            and info.data.get("transport") == "stdio"
+        )
+        if v is not None and stdio:
+            raise ValueError(
+                "stdio MCP servers take their credentials from serverEnv: "
+                "only http servers sign in or use a headersHelper"
+            )
+        return v
+
+    @field_validator("oauth")
+    @classmethod
+    def _oauth(cls, v: McpOAuth | None, info: ValidationInfo) -> McpOAuth | None:
+        names = info.data.get("client_headers") or []
+        if v is not None and any(n.lower() == "authorization" for n in names):
+            raise ValueError(
+                "a server that sends its own Authorization header does not sign in: "
+                "use one or the other"
+            )
+        return v
+
+    @field_validator("headers_helper")
+    @classmethod
+    def _helper(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("the command is empty")
+        return v
+
 
 class Skill(_Strict):
     """A skill of an agent: a folder skills/<agent-id>/<id>/, and the names of the environment
@@ -232,11 +315,18 @@ class Hook(_Strict):
 class Agent(_Strict):
     id: str
     name: str
-    description: str = ""
+    description: str  # mandatory: a parent reads it to decide when to call the agent (the root's is the family's card)
     mcps: list[McpEntry] = []
     skills: list[Skill] = []
     hooks: list[Hook] = []  # run in the order listed, for each event of this agent
     sub_agents: list[Agent] = Field(default=[], alias="sub-agents")
+
+    @field_validator("description")
+    @classmethod
+    def _description(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be blank")
+        return v
 
     @field_validator("id")
     @classmethod

@@ -25,6 +25,13 @@ export default function Onboarding() {
     return () => window.removeEventListener("keydown", k);
   }, [reopened, closeAuth]);
 
+  const [, tick] = useState(0); // the code's countdown: the backend tells us when it ends once, we count down to it
+  useEffect(() => {
+    if (login?.state !== "pending") return;
+    const t = setInterval(() => tick((n) => n + 1), 10_000); // a new render every few seconds reads the clock again
+    return () => clearInterval(t);
+  }, [login?.state]);
+
   const [copied, setCopied] = useState(false);
   const copy = (text: string) => {
     void navigator.clipboard.writeText(text).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); });
@@ -35,8 +42,11 @@ export default function Onboarding() {
       <div className="overlay onboarding">
         <div className="dialog wide" onClick={(e) => e.stopPropagation()}>
           <h2>Sign in with GitHub</h2>
-          {login.state === "pending" ? (
+          {login.state === "pending" && !login.userCode ? (
+            <p className="lead">Contacting GitHub…</p>
+          ) : login.state === "pending" ? (
             <>
+              {/* Step 6 of a sign-in (see src/protean/modules/auth/login.py): the code, and where the person enters it (step 7) */}
               <p className="lead">Open GitHub and enter this code to approve Protean.</p>
               <div className="user-code">
                 {login.userCode}
@@ -46,7 +56,7 @@ export default function Onboarding() {
               </div>
               <p className="fine">
                 <a href={login.verificationUri} target="_blank" rel="noreferrer">{login.verificationUri}</a>
-                {" "}· waiting for approval… (expires in {Math.ceil((login.expiresIn ?? 0) / 60)} min)
+                {" "}· waiting for approval… (expires in {Math.max(1, Math.ceil(((login.expiresAt ?? Date.now()) - Date.now()) / 60000))} min)
               </p>
             </>
           ) : (
@@ -56,7 +66,6 @@ export default function Onboarding() {
                 {login.state === "denied" && "You denied the request on GitHub."}
                 {login.state === "expired" && "The code expired before it was approved."}
                 {login.state === "error" && (login.error ?? "Something went wrong.")}
-                {login.state === "idle" && "No sign-in in progress."}
               </div>
             </div>
           )}

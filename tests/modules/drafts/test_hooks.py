@@ -3,9 +3,9 @@ saving, importing, revealing and merging."""
 
 import json
 
-import httpx
+import httpx2
+import httpx2_respx
 import pytest
-import respx
 from helpers import family, good_files, make_import, make_zip, parse_events
 
 from protean.identity import profile
@@ -44,7 +44,14 @@ def set_hooks(client, hooks, secrets=None, agent="root") -> None:
     if agent == "root":
         root["hooks"] = hooks
     else:
-        child = {"id": agent, "name": agent, "mcps": [], "skills": [], "sub-agents": []}
+        child = {
+            "id": agent,
+            "name": agent,
+            "description": "An agent.",
+            "mcps": [],
+            "skills": [],
+            "sub-agents": [],
+        }
         root["sub-agents"] = [{**child, "hooks": hooks}]
         doc["prompts"][agent] = "You help."
     doc["prompts"]["root"] = "You lead."  # a blank draft has none yet
@@ -346,6 +353,7 @@ def test_two_agents_with_one_hook_id_keep_their_values_apart(
     child = {
         "id": "helper",
         "name": "helper",
+        "description": "Coordinates the family and delegates work to sub-agents.",
         "mcps": [],
         "skills": [],
         "sub-agents": [],
@@ -375,9 +383,9 @@ def test_removing_a_hook_deletes_its_values(client, home, draft) -> None:
 
 
 def do_import(client, files):
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get("https://api.github.com/repos/me/code-crew/zipball").mock(
-            return_value=httpx.Response(200, content=make_zip(files))
+            return_value=httpx2.Response(200, content=make_zip(files))
         )
         r = client.post("/api/imports/github/me/code-crew")
     return parse_events(r.text)
@@ -472,6 +480,7 @@ def helper_files(hooks, name="helper", prompt="You help.", **extra) -> dict:
     root = {
         "id": "helper",
         "name": name,
+        "description": "Coordinates the family and delegates work to sub-agents.",
         "mcps": [],
         "skills": [],
         "hooks": hooks,
@@ -519,6 +528,7 @@ def test_a_renamed_agent_takes_its_hook_folders_with_it(client, home, draft) -> 
     root = {
         "id": "root",
         "name": "boss",
+        "description": "An agent.",
         "mcps": [],
         "skills": [],
         "hooks": [HOOK],
@@ -641,7 +651,14 @@ def test_a_folder_that_differs_only_by_what_is_left_out_is_the_same(
 
 
 def test_a_renamed_agent_and_a_shared_command_are_flagged(client, home, draft) -> None:
-    root = {"id": "root", "name": "boss", "mcps": [], "skills": [], "sub-agents": []}
+    root = {
+        "id": "root",
+        "name": "boss",
+        "description": "An agent.",
+        "mcps": [],
+        "skills": [],
+        "sub-agents": [],
+    }
     root["hooks"] = [HOOK, {**HOOK, "id": "notify-start", "event": "turnStart"}]
     files: dict = {
         "family.json": json.dumps(family(agents=root)),
@@ -656,7 +673,14 @@ def test_a_renamed_agent_and_a_shared_command_are_flagged(client, home, draft) -
 
 
 def test_no_rename_warning_without_hooks(client, home, draft) -> None:
-    root = {"id": "root", "name": "boss", "mcps": [], "skills": [], "sub-agents": []}
+    root = {
+        "id": "root",
+        "name": "boss",
+        "description": "An agent.",
+        "mcps": [],
+        "skills": [],
+        "sub-agents": [],
+    }
     files: dict = {
         "family.json": json.dumps(family(agents=root)),
         "prompts/root.md": "x",

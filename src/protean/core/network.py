@@ -3,15 +3,15 @@
 Created on first use and closed when the app shuts down.
 """
 
-import httpx
+import httpx2
 
-_client: httpx.AsyncClient | None = None
+_client: httpx2.AsyncClient | None = None
 
 
-def client() -> httpx.AsyncClient:
+def client() -> httpx2.AsyncClient:
     global _client
     if _client is None:
-        _client = httpx.AsyncClient(timeout=15, follow_redirects=True)
+        _client = httpx2.AsyncClient(timeout=15, follow_redirects=True)
     return _client
 
 

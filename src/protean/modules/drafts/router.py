@@ -15,6 +15,8 @@ from protean.modules.drafts.schemas import (
     DraftOut,
     DraftSource,
     DraftSummary,
+    PromptSections,
+    PromptSectionsRequest,
     Saved,
     SaveRequest,
     Uploaded,
@@ -52,8 +54,27 @@ async def get_draft(name: Name) -> DraftOut:
 @router.get("/{name}/issues", response_model=list[Issue])
 async def get_issues(name: Name) -> list[Issue]:
     """What is wrong, or worth fixing, in the draft as it is on disk: errors stop a save, warnings
-    do not. The autosave answers with the same list; ask here after an upload."""
+    do not. The autosave answers with the same list (and so does opening the draft); this is for
+    when something changed on disk that no autosave of family.json will report. The editor asks
+    here (`refreshIssues`) after:
+
+    1. an upload of a folder for an MCP server (its `cwd`);
+    2. an upload of a folder for a hook;
+    3. an upload of a skill folder that is already listed (its files changed, family.json did not);
+    4. a successful sign-in to an MCP server (a failed save's "needs a sign-in" is out of date).
+    """
     return store.issues(name)
+
+
+@router.post("/{name}/prompt-sections", response_model=PromptSections)
+async def draft_prompt_sections(
+    name: Name, request: PromptSectionsRequest
+) -> PromptSections:
+    """The blocks of an agent's prompt that need the draft's folders: the tools block (the same for
+    every agent that has sub-agents) and, for each agent in `skills`, the block of the skills listed
+    for it, read from their SKILL.md files in the draft. Reads only; the UI writes them into the
+    prompts (see family/prompt_sections.py)."""
+    return store.blocks(name, request)
 
 
 @router.put("/{name}", response_model=Saved)
@@ -116,7 +137,8 @@ async def save_draft_as_family(
     Events: stage (schema, agents, keys, readiness, workspace, promote), tree, agent, check,
     ready, warning, then one
     `done` ({name, version, bumped, changed}) or one `error`. The draft is deleted on success and
-    left as it is on failure. `bump` (patch, minor or major) applies only when a saved family of
-    this name exists and the draft changed it; the first save keeps the draft's version.
+    left as it is on failure. `bump` (patch, minor or major) raises the version: of the saved family
+    when one of this name exists and the draft changed it (a patch when `bump` is left out), and
+    of the draft's own version on a first save, where leaving `bump` out keeps that version.
     """
     return sse_response(save.save(name, (request or SaveRequest()).bump))

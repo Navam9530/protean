@@ -10,7 +10,7 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 from pathlib import Path
 
-import httpx
+import httpx2
 
 from protean import config
 from protean.core.errors import (
@@ -138,7 +138,7 @@ async def download_zip(
                 if size - reported >= PROGRESS_STEP:
                     reported = size
                     yield size
-    except httpx.HTTPError as exc:
+    except httpx2.HTTPError as exc:
         raise AppError(
             502, GITHUB_UNREACHABLE, "The download was interrupted."
         ) from exc

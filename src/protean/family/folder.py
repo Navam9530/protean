@@ -41,9 +41,21 @@ def read_prompts(folder: Path) -> dict[str, str]:
     }
 
 
+def _compact(value: Any) -> Any:
+    """Without what says nothing: a key that is None, [] or {} (an optional key is left out, not
+    written empty). A string stays, even an empty one: a mandatory text that is blank is a mistake
+    to be seen, not hidden."""
+    if isinstance(value, dict):
+        kept = {k: _compact(v) for k, v in value.items()}
+        return {k: v for k, v in kept.items() if v is not None and v != [] and v != {}}
+    if isinstance(value, list):
+        return [_compact(v) for v in value]
+    return value
+
+
 def family_json(family: Family) -> str:
     data = family.model_dump(by_alias=True, exclude_none=True, mode="json")
-    return json.dumps(data, indent=2)
+    return json.dumps(_compact(data), indent=2)
 
 
 def agent_dicts(family: dict[str, Any]) -> Iterator[dict[str, Any]]:

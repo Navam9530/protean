@@ -8,7 +8,7 @@ from pathlib import Path
 from protean import config
 from protean.core.errors import ALREADY_EXISTS, CONFLICT, NOT_FOUND, AppError
 from protean.core.storage import read_json, write_json_atomic, write_text_atomic
-from protean.family import values
+from protean.family import prompt_sections, values
 from protean.family.card import card_fields
 from protean.family.folder import (
     build_folder,
@@ -30,7 +30,10 @@ from protean.modules.drafts.schemas import (
     DraftSummary,
     FromFamily,
     FromImport,
+    PromptSections,
+    PromptSectionsRequest,
 )
+from protean.runtime import oauth
 
 
 def _folder(name: str) -> Path:
@@ -110,10 +113,27 @@ def issues(name: str) -> list[Issue]:
     return collect(folder, family, read_prompts(folder), "draft", name)
 
 
+def blocks(name: str, request: PromptSectionsRequest) -> PromptSections:
+    """The tools block, and the skills block of each agent asked about, read from the draft's
+    SKILL.md files."""
+    folder = _folder(name)
+    if not (folder / "family.json").is_file():
+        raise AppError(404, NOT_FOUND, f"There is no draft named “{name}”.")
+    return PromptSections(
+        tools=prompt_sections.tools_block(),
+        skills={
+            agent_id: prompt_sections.skills_block(folder, agent_id, skill_ids)
+            for agent_id, skill_ids in request.skills.items()
+        },
+    )
+
+
 def _forget_values(name: str) -> None:
     """A new family starts without values: any left under its name are from an earlier one."""
     values.delete("draft", name)
     values.delete("family", name)
+    oauth.forget("draft", name)
+    oauth.forget("family", name)
 
 
 def create(source: DraftSource) -> tuple[DraftOut, bool]:
@@ -135,6 +155,7 @@ def create(source: DraftSource) -> tuple[DraftOut, bool]:
             family = read_family(saved)
             build_folder(_folder(name), lambda tmp: copy_family(saved, tmp, family))
             values.fork(name)
+            oauth.forget("draft", name)
         case FromImport():
             name = f"{source.owner}_{source.repo}"
             imported = config.IMPORTS_DIR / source.import_id
@@ -165,6 +186,9 @@ def write(name: str, doc: DraftEdit) -> int:
     updated = write_files(folder, doc)
     if doc.secrets is not None:
         values.write("draft", name, doc.family, doc.secrets)
+    oauth.prune(
+        "draft", name, doc.family
+    )  # a sign-in no entry can use any more is removed
     return updated
 
 
@@ -188,3 +212,4 @@ def discard(name: str) -> None:
     """Delete a draft. Fine when it is already gone. A saved family of the same name is untouched."""
     shutil.rmtree(_folder(name), ignore_errors=True)
     values.delete("draft", name)
+    oauth.forget("draft", name)

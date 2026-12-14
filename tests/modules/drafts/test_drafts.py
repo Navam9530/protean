@@ -220,7 +220,7 @@ def test_autosave_replaces_family_and_prompts_but_keeps_skill_folders(
         lambda f, p: f["agents"].update(id="../x"),
         lambda f, p: f["agents"].update(skills=[{"id": "../escape"}]),
         lambda f, p: f["agents"].update(mcps=[{"id": "A B"}]),
-        lambda f, p: f["agents"]["sub-agents"].append("nope"),
+        lambda f, p: f["agents"].setdefault("sub-agents", []).append("nope"),
         lambda f, p: p.update({"../evil": "x"}),
         lambda f, p: p.update({"root": 5}),
     ],
@@ -473,9 +473,8 @@ def test_values_are_kept_in_the_keys_folder_not_in_family_json(
     assert client.put("/api/drafts/me_my-crew", json=body).status_code == 200
     stored = json.loads(keys_file(home).read_text())
     assert stored == {
-        "clientHeaders": {"Authorization": "Bearer s3cret"},
-        "serverEnv": {},
-    }
+        "clientHeaders": {"Authorization": "Bearer s3cret"}
+    }  # the empty serverEnv is left out
     assert oct(keys_file(home).stat().st_mode & 0o777) == "0o600"
     assert "s3cret" not in (home / "drafts" / "me_my-crew" / "family.json").read_text()
     again = client.get("/api/drafts/me_my-crew").json()
@@ -504,6 +503,7 @@ def test_values_follow_a_renamed_mcp_through_the_document(client, home, draft) -
     }
     r = client.put("/api/drafts/me_my-crew", json=body)
     assert r.status_code == 200, r.text
+    assert not keys_file(home).exists()
     assert not keys_file(home).exists()
     assert (keys_file(home).parent / "jira2.json").is_file()
 

@@ -177,6 +177,12 @@ input, textarea, select { font: inherit; color: var(--text); }
 .mod-dot { width: 6px; height: 6px; border-radius: 50%; background: #f5a524; margin-left: 6px; box-shadow: 0 0 0 3px rgba(245,165,36,.15); }
 .slug-line { font-size: 12px; color: var(--muted); margin-bottom: 14px; min-height: 18px; }
 .slug-line code { font-family: var(--mono); color: var(--text); }
+.toast { position: fixed; top: 14px; right: 14px; z-index: 300; max-width: 340px; display: flex; align-items: center; gap: 14px; padding: 9px 13px; border-radius: 10px; font-size: 12.5px; line-height: 1.45;
+  background: var(--surface-2); border: 1px solid var(--border-strong); border-left: 3px solid var(--accent); box-shadow: 0 10px 28px rgba(0,0,0,.45); animation: toast-in .18s ease-out; }
+.toast.error { border-left-color: var(--danger); }
+.toast-button { flex: none; background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-weight: 500; cursor: pointer; }
+.toast-button:hover { text-decoration: underline; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .notice { font-size: 12px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; margin-bottom: 20px; }
 .notice b { color: var(--text); font-weight: 500; }
 
@@ -445,8 +451,18 @@ input, textarea, select { font: inherit; color: var(--text); }
 .req::after { content: attr(data-tip); position: absolute; left: -6px; top: calc(100% + 4px); padding: 4px 8px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--border-strong); color: var(--text); font-size: 11.5px; font-weight: 400; white-space: nowrap; box-shadow: 0 6px 18px rgba(0,0,0,.4); opacity: 0; pointer-events: none; transition: opacity .12s; z-index: 5; }
 .req:hover::after, .req:focus-visible::after { opacity: 1; }
 
-/* The MCP form: the server's settings, then the client's, then the tools */
-.mcp-group { margin: 6px 0 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--faint); font-weight: 600; }
+/* The MCP form: sections, each with its heading centred between two lines and its fields left-aligned
+ * under it; a .sub heading is a part of a section (the advanced sign-in settings have four). */
+.sect { display: flex; align-items: center; gap: 10px; margin: 28px 0 16px; font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); font-weight: 600; }
+.sect::before, .sect::after { content: ""; flex: 1; border-top: 1px solid var(--border-strong); }
+.sect.first { margin-top: 4px; }
+.sect.sub { margin: 20px 0 12px; font-size: 10.5px; letter-spacing: .08em; color: var(--faint); font-weight: 500; }
+.sect.sub::before, .sect.sub::after { border-top-color: var(--border); }
+details.adv > summary { cursor: pointer; list-style: none; margin: 8px 0 4px; user-select: none; }
+details.adv > summary::-webkit-details-marker { display: none; }
+details.adv > summary:hover { color: var(--text); }
+details.adv > summary .chev { transition: transform .12s; }
+details.adv:not([open]) > summary .chev { transform: rotate(-90deg); }
 
 /* The problems of a failed save, each a button that goes to its place */
 .save-issues { list-style: none; margin: 12px 0 0; padding: 0; max-height: 300px; overflow: auto; display: flex; flex-direction: column; gap: 6px; }

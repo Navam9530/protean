@@ -5,7 +5,7 @@
     identity      who the user is on this machine: profile and GitHub token
     integrations  the GitHub API
     runtime       starting a family's programs: their environment, processes, hook commands and
-                  MCP servers, and checking that they work
+                  MCP servers, signing in to them, and checking that they work
     modules       the HTTP features; each uses the layers below and never another module
 
 `app` ties the modules together and may import anything; `config` is imported by everyone.

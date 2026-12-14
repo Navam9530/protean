@@ -1,12 +1,17 @@
 """Family fixtures shared by the marketplace and draft tests."""
 
+import asyncio
 import io
 import json
 import os
 import socket
 import subprocess
 import zipfile
+from collections.abc import Coroutine
 from pathlib import Path
+from typing import Any
+
+from protean.core import network
 
 
 def family(**changes) -> dict:
@@ -24,6 +29,7 @@ def family(**changes) -> dict:
                 {
                     "id": "reviewer",
                     "name": "reviewer",
+                    "description": "Reads one diff.",
                     "mcps": [],
                     "skills": [],
                     "sub-agents": [],
@@ -32,6 +38,19 @@ def family(**changes) -> dict:
         },
     }
     return {**base, **changes}
+
+
+def run(coro: Coroutine[Any, Any, Any]) -> Any:
+    """Run a coroutine to its end and close the shared HTTP client in the same loop: the client
+    belongs to the loop that first used it."""
+
+    async def go() -> Any:
+        try:
+            return await coro
+        finally:
+            await network.close()
+
+    return asyncio.run(go())
 
 
 def make_zip(files: dict[str, str | bytes], top: str = "me-code-crew-abc123") -> bytes:

@@ -2,10 +2,12 @@
 parse and start programs that are there.
 
 It comes after the `keys` stage (every value is set) and before anything is written. A hook command
-is never run and no MCP tool is ever called. The servers Protean starts run in the draft's own
-folders, where the author's installs are. Each agent's servers come first, in the order of the tree,
-a few at a time; then the family's hooks. Everything found is reported, then the stage fails once,
-with every problem pinned to its place like the issues of the other stages.
+is never run, and no MCP tool is ever called. What is run is what reaches a server: the servers
+Protean starts (in the draft's own folders, where the author's installs are) and a server's headers
+command. A server that wants a sign-in must already be signed in to: signing in needs a person, so
+it is done beforehand from the editor, never in here. Each agent's servers come first, in the order
+of the tree, a few at a time; then the family's hooks. Everything found is reported, then the stage
+fails once, with every problem pinned to its place like the issues of the other stages.
 
 Events: `stage` (readiness), `ready` for each server and hook ({kind, agentId, id, state:
 running|ok|warning|error, message?, detail?}) and `warning`.
@@ -25,8 +27,10 @@ from protean.core.sse import Event
 from protean.family import values
 from protean.family.issue import Issue
 from protean.family.schemas import Family, Hook, McpEntry, walk_agents
-from protean.runtime import shell
+from protean.runtime import headers as headers_of
+from protean.runtime import oauth, shell
 from protean.runtime.environment import child_env
+from protean.runtime.failure import Failure
 
 if TYPE_CHECKING:  # the SDK behind it is half a second of startup: it is imported when a save first needs it
     from protean.runtime import mcp
@@ -44,6 +48,8 @@ def _every_value(secrets: values.Secrets) -> list[str]:
     for servers in secrets.mcps.values():
         for each in servers.values():
             found |= {*each.client_headers.values(), *each.server_env.values()}
+            if each.oauth_client_secret:
+                found.add(each.oauth_client_secret)
     for skills in secrets.skills.values():
         for env in skills.values():
             found |= set(env.values())
@@ -79,6 +85,7 @@ def _seen(probed: mcp.Probed, seconds: float) -> str:
 
 async def _server(
     draft: Path,
+    name: str,
     agent_id: str,
     server: McpEntry,
     given: values.McpValues,
@@ -89,9 +96,12 @@ async def _server(
     where = {"kind": "mcp", "agentId": agent_id, "id": server.id}
     issues: list[Issue] = []
     warnings: list[str] = []
+    more: list[
+        str
+    ] = []  # what is found out on the way and must not show: headers, tokens
 
     def add(severity: mcp.Severity, field: str | None, message: str) -> str:
-        message = hide(message)
+        message = _hider(sorted(more, key=len, reverse=True))(hide(message))
         issues.append(
             Issue(
                 severity=severity,
@@ -107,21 +117,23 @@ async def _server(
     env = {
         n: given.server_env[n] for n in server.server_env or [] if n in given.server_env
     }
-    headers = {
-        n: given.client_headers[n]
-        for n in server.client_headers or []
-        if n in given.client_headers
-    }
     started = time.monotonic()
     try:
-        for name, value in env.items():
+        for var, value in env.items():
             if "\0" in value:
-                raise mcp.Failure(
-                    "serverEnv", f"The value of {name} contains a NUL character."
+                raise Failure(
+                    "serverEnv", f"The value of {var} contains a NUL character."
                 )
         folder = draft / "mcps" / agent_id / server.cwd if server.cwd else draft
-        probed = await mcp.probe(server, folder, child_env(env), headers)
-    except mcp.Failure as failed:
+        headers = await headers_of.assemble(server, given, draft)
+        more += [v for v in headers.values() if len(v) >= 4]
+        auth = None
+        signing = oauth.target("draft", name, agent_id, server, given)
+        if signing and not headers_of.has_authorization(headers):
+            auth = oauth.auth_for(signing)
+            more += oauth.secrets_of(signing)
+        probed = await mcp.probe(server, folder, child_env(env), headers, auth)
+    except Failure as failed:
         message = add("error", failed.field, failed.message)
         return {**where, "state": "error", "message": message}, issues, warnings
     except Exception as exc:  # one server's surprise must not end the whole check
@@ -260,7 +272,7 @@ async def check(draft: Path, family: Family, name: str) -> AsyncGenerator[Event]
             starting = {**where, "state": "running", "detail": hide(_starting(server))}
             queue.put_nowait(("ready", starting))
             given = secrets.mcps.get(agent_id, {}).get(server.id, values.McpValues())
-            results[index] = await _server(draft, agent_id, server, given, hide)
+            results[index] = await _server(draft, name, agent_id, server, given, hide)
             queue.put_nowait(("ready", results[index][0]))
 
     tasks = [

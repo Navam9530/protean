@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 from pydantic import Field
 
 from protean.core.patterns import (
+    ID_PATTERN,
     IMPORT_ID_PATTERN,
     NAME_PATTERN,
     OWNER_PATTERN,
@@ -64,6 +65,23 @@ class Uploaded(CamelModel):
     files: int
 
 
+Id = Annotated[str, Field(pattern=ID_PATTERN)]  # an agent or a skill
+
+
+class PromptSectionsRequest(CamelModel):
+    """The skills of each agent whose prompt the UI is about to write: skill ids by agent id."""
+
+    skills: dict[Id, list[Id]] = Field(default_factory=dict)
+
+
+class PromptSections(CamelModel):
+    """The blocks of a prompt that need the draft's folders (see family/prompt_sections.py).
+    `skills` has the block of each agent asked about: empty when none of its skills can be listed."""
+
+    tools: str
+    skills: dict[str, str]
+
+
 class DraftOut(DraftDoc):
     name: str
     updated_at: int  # send it back as `baseUpdatedAt` with the next autosave
@@ -85,6 +103,8 @@ class DraftSummary(CardFields):
 
 
 class SaveRequest(CamelModel):
-    """How to save. The version is raised by the backend when a saved family has changed."""
+    """How to save. The version is raised by the backend when a saved family has changed, and on a
+    first save only when asked: `bump` says by how much. Without it a first save keeps the draft's
+    version, and an edit of a saved family is a patch."""
 
-    bump: Bump = "patch"
+    bump: Bump | None = None

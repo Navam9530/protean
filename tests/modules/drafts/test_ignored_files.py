@@ -256,6 +256,7 @@ def test_merging_an_import_copies_what_counts_only(client, home) -> None:
     root = {
         "id": "helper",
         "name": "helper",
+        "description": "Coordinates the family and delegates work to sub-agents.",
         "mcps": [],
         "skills": [],
         "hooks": [HOOK],

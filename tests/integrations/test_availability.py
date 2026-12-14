@@ -1,6 +1,6 @@
-import httpx
+import httpx2
+import httpx2_respx
 import pytest
-import respx
 from helpers import good_files, parse_events
 
 from protean.identity import profile, tokens
@@ -28,7 +28,7 @@ def upload(client):
 
 
 def test_a_name_that_is_already_a_repo_is_refused(client, signed_in) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get(REPO).respond(200, json={"name": "code-crew"})
         r = create_blank(client)
     assert r.status_code == 409
@@ -38,27 +38,27 @@ def test_a_name_that_is_already_a_repo_is_refused(client, signed_in) -> None:
 
 
 def test_a_free_name_is_created(client, signed_in) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get(REPO).respond(404, json={})
         assert create_blank(client).status_code == 201
 
 
 def test_github_trouble_does_not_stop_creation(client, signed_in) -> None:
-    with respx.mock as m:
-        m.get(REPO).mock(side_effect=httpx.ConnectError("offline"))
+    with httpx2_respx.mock as m:
+        m.get(REPO).mock(side_effect=httpx2.ConnectError("offline"))
         assert create_blank(client).status_code == 201
 
 
 def test_without_a_github_sign_in_github_is_not_asked(client, home) -> None:
     profile.set_github("me", None)  # a profile, but no token
-    with respx.mock:  # any call would fail: nothing is mocked
+    with httpx2_respx.mock:  # any call would fail: nothing is mocked
         assert create_blank(client).status_code == 201
 
 
 def test_an_uploaded_folder_named_like_a_repo_is_refused(
     client, signed_in, home
 ) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get(REPO).respond(200, json={"name": "code-crew"})
         events = upload(client)
     assert events[-1][0] == "error" and events[-1][1]["code"] == "already_exists"
@@ -66,6 +66,6 @@ def test_an_uploaded_folder_named_like_a_repo_is_refused(
 
 
 def test_an_uploaded_folder_with_a_free_name_is_imported(client, signed_in) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get(REPO).respond(404, json={})
         assert upload(client)[-1][0] == "done"

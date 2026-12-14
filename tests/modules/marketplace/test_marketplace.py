@@ -1,9 +1,9 @@
 import json
 from pathlib import Path
 
-import httpx
+import httpx2
+import httpx2_respx
 import pytest
-import respx
 
 from protean.modules.marketplace import service
 
@@ -31,7 +31,7 @@ def fresh_cache():
 
 # ---- search --------------------------------------------------------------------
 def test_search_maps_results_and_filters_by_topic(client) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         route = m.get(SEARCH).respond(json={"total_count": 1, "items": [ITEM]})
         r = client.get("/api/marketplace/search", params={"q": "crew"})
     assert r.status_code == 200
@@ -56,7 +56,7 @@ def test_search_maps_results_and_filters_by_topic(client) -> None:
 
 def test_search_without_license_and_empty_query(client) -> None:
     item = {**ITEM, "license": None, "description": None}
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         route = m.get(SEARCH).respond(json={"total_count": 1, "items": [item]})
         body = client.get("/api/marketplace/search").json()
     assert body["items"][0]["license"] is None
@@ -65,7 +65,7 @@ def test_search_without_license_and_empty_query(client) -> None:
 
 
 def test_search_is_cached_for_a_minute(client) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         route = m.get(SEARCH).respond(json={"total_count": 0, "items": []})
         client.get("/api/marketplace/search?q=a")
         client.get("/api/marketplace/search?q=a")
@@ -74,8 +74,8 @@ def test_search_is_cached_for_a_minute(client) -> None:
 
 
 def test_search_rate_limit_is_reported(client) -> None:
-    limited = httpx.Response(403, headers={"x-ratelimit-remaining": "0"}, json={})
-    with respx.mock as m:
+    limited = httpx2.Response(403, headers={"x-ratelimit-remaining": "0"}, json={})
+    with httpx2_respx.mock as m:
         m.get(SEARCH).mock(return_value=limited)
         r = client.get("/api/marketplace/search")
     assert r.status_code == 429
@@ -84,8 +84,8 @@ def test_search_rate_limit_is_reported(client) -> None:
 
 
 def test_github_unreachable(client) -> None:
-    with respx.mock as m:
-        m.get(SEARCH).mock(side_effect=httpx.ConnectError("down"))
+    with httpx2_respx.mock as m:
+        m.get(SEARCH).mock(side_effect=httpx2.ConnectError("down"))
         r = client.get("/api/marketplace/search")
     assert r.status_code == 502
     assert r.json()["error"]["code"] == "github_unreachable"
@@ -108,7 +108,7 @@ def sign_in(home: Path, token: str = "gho_live") -> None:
 
 def test_search_sends_the_token_when_signed_in(client, home) -> None:
     sign_in(home)
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         route = m.get(SEARCH).respond(json={"total_count": 0, "items": []})
         client.get("/api/marketplace/search")
     assert route.calls.last.request.headers["authorization"] == "Bearer gho_live"
@@ -116,9 +116,9 @@ def test_search_sends_the_token_when_signed_in(client, home) -> None:
 
 def test_rejected_token_is_dropped_and_the_call_retried(client, home) -> None:
     sign_in(home, "gho_dead")
-    ok = httpx.Response(200, json={"total_count": 0, "items": []})
-    with respx.mock as m:
-        route = m.get(SEARCH).mock(side_effect=[httpx.Response(401, json={}), ok])
+    ok = httpx2.Response(200, json={"total_count": 0, "items": []})
+    with httpx2_respx.mock as m:
+        route = m.get(SEARCH).mock(side_effect=[httpx2.Response(401, json={}), ok])
         r = client.get("/api/marketplace/search")
     assert r.status_code == 200
     assert "authorization" not in route.calls.last.request.headers
@@ -127,12 +127,12 @@ def test_rejected_token_is_dropped_and_the_call_retried(client, home) -> None:
 
 
 # ---- detail ------------------------------------------------------------------------
-def tree(*paths: str) -> httpx.Response:
-    return httpx.Response(200, json={"tree": [{"path": p} for p in paths]})
+def tree(*paths: str) -> httpx2.Response:
+    return httpx2.Response(200, json={"tree": [{"path": p} for p in paths]})
 
 
 def test_detail_reports_files_and_readme(client) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get(TREE).mock(
             return_value=tree(
                 "family.json", "LICENSE.md", "prompts/lead.md", "README.md"
@@ -149,7 +149,7 @@ def test_detail_reports_files_and_readme(client) -> None:
 
 
 def test_detail_flags_missing_files(client) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get(TREE).mock(
             return_value=tree("notes.txt", "docs/LICENSE")
         )  # nested LICENSE does not count
@@ -169,7 +169,7 @@ def test_detail_flags_missing_files(client) -> None:
 
 
 def test_detail_of_unknown_repo_is_404(client) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get(TREE).respond(404, json={})
         m.get(README).respond(404, json={})
         m.get(TAGS).respond(404, json={})
@@ -179,10 +179,10 @@ def test_detail_of_unknown_repo_is_404(client) -> None:
 
 
 def test_detail_lists_the_tags_and_reads_a_chosen_one(client) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get(TREE).mock(return_value=tree("family.json"))
         old_readme = m.get(README).mock(
-            side_effect=lambda r: httpx.Response(
+            side_effect=lambda r: httpx2.Response(
                 200, text="old" if r.url.params.get("ref") == "v1.0.0" else "latest"
             )
         )
@@ -202,7 +202,7 @@ def test_detail_lists_the_tags_and_reads_a_chosen_one(client) -> None:
 
 
 def test_detail_of_unknown_version_is_404(client) -> None:
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get(f"{API}/repos/me/code-crew/git/trees/v9").respond(404, json={})
         m.get(README).respond(404, json={})
         r = client.get("/api/marketplace/me/code-crew", params={"version": "v9"})

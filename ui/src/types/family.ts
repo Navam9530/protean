@@ -9,9 +9,13 @@ export interface McpEntry {
   url?: string; // not set for stdio
   clientHeaders?: string[]; // not set for stdio
   serverEnv?: string[]; // not set when external
+  /** How to sign in (OAuth), for a server that wants it and does not register clients by itself; http only. */
+  oauth?: { clientId?: string; callbackPort?: number; scopes?: string; authServerMetadataUrl?: string };
+  headersHelper?: string; // http only: a command that prints the headers to send, as a JSON object
   // Their values. UI only: the backend keeps them in the keys folder, never in family.json.
   clientHeaderValues?: Record<string, string>;
   serverEnvValues?: Record<string, string>;
+  oauthClientSecretValue?: string; // the secret of the client in `oauth.clientId`, if it has one
   disabledTools?: string[];
   toolAliases?: Record<string, string>;
 }

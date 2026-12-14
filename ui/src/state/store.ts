@@ -11,6 +11,15 @@ const HISTORY_MAX = 100;
 const COALESCE_MS = 1000; // edits of one field this close together are one undo step
 const clone = <T,>(x: T): T => structuredClone(x);
 
+/** Told when the person changes the draft: what it was, and what it is now. Not told when a draft is
+ * opened or an edit is undone. `soon`: a change of shape, not typing. */
+type EditListener = (before: Family, after: Family, soon: boolean) => void;
+const editListeners = new Set<EditListener>();
+export function onEdit(listener: EditListener): () => void {
+  editListeners.add(listener);
+  return () => void editListeners.delete(listener);
+}
+
 /** idle: unsaved edits are waiting · saved · saving · error (will retry on the next edit) ·
  * conflict: the draft was changed elsewhere, so nothing more is saved until it is reloaded. */
 export type AutosaveState = "idle" | "saving" | "saved" | "error" | "conflict";
@@ -60,6 +69,9 @@ interface State {
   refreshIssues: () => Promise<void>;
   addChild: (parentId: string) => void;
   updateAgent: (id: string, p: Partial<Agent>) => void;
+  /** Write prompts that the program wrote itself (see promptSync.ts), by agent id. Not an undo step of
+   * its own: it belongs to the edit that made it necessary. */
+  setPrompts: (prompts: Record<string, string>) => void;
   renameAgentId: (id: string, newId: string) => boolean;
   deleteAgent: (id: string) => void;
   canReparent: (childId: string, parentId: string) => boolean;
@@ -110,6 +122,7 @@ export const useStore = create<State>()((set, get) => {
     layout(d.agents);
     remember(s, key);
     changed(d, key === undefined);
+    editListeners.forEach((listen) => listen(s.draft!, d, key === undefined));
   }
 
   /** Move to the previous (undo) or next (redo) draft in the history. */
@@ -189,6 +202,8 @@ export const useStore = create<State>()((set, get) => {
       const before = get().draft;
       if (before) { remember({ draft: before }, undefined); set({ canUndo: true, canRedo: false }); }
       await show(out, true);
+      const after = get().draft;
+      if (before && after) editListeners.forEach((listen) => listen(before, after, true));
     },
     undo: () => travel(past, future),
     redo: () => travel(future, past),
@@ -247,6 +262,13 @@ export const useStore = create<State>()((set, get) => {
       if (newId) set({ selectedId: newId, focus: null });
     },
     updateAgent: (id, p) => edit((root) => { const a = findAgent(root, id); if (a) Object.assign(a, p); }, `${id}:${Object.keys(p).join(",")}`),
+    setPrompts: (prompts) => {
+      const s = get();
+      if (!s.draft) return;
+      const d = clone(s.draft);
+      walk(d.agents, (a) => { if (a.id in prompts) a.prompt = prompts[a.id]; });
+      changed(d);
+    },
     renameAgentId: (id, newId) => {
       const root = get().draft?.agents;
       if (!root || !/^[a-z0-9][a-z0-9-]*$/.test(newId)) return false;

@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
-import { Trash2, X, FolderUp, Info } from "lucide-react";
+import { Trash2, X, FolderUp } from "lucide-react";
 import { useStore } from "../state/store";
 import { findAgent, walk } from "../state/tree";
 import { uploadItem } from "../backend";
 import { skippedNote } from "../api";
 import { slugify } from "../state/family";
+import { skillFolderChanged } from "../state/promptSync";
 import { mark, ofAgent, ofField, ofItem, worst } from "../state/issues";
 import type { Issue } from "../types/issue";
 import ConfirmDialog from "../components/ConfirmDialog";
+import InfoTip from "../components/InfoTip";
 import Issues from "../components/Issues";
 import Req from "../components/Req";
 import ResizeHandle from "../components/ResizeHandle";
@@ -64,7 +66,7 @@ export default function AgentPanel() {
       const out = await uploadItem(draft.name, agent!.id, "skills", id, files);
       setSkillNote(skippedNote(out.skipped) || null);
       if (!agent!.skills.some((s) => s.id === id)) set({ skills: [...agent!.skills, { id }] });
-      else void refreshIssues(); // the same folder again: its issues may have changed
+      else { void refreshIssues(); skillFolderChanged(agent!.id); } // the same folder again: its issues, and its front matter, may have changed
     } catch (e) { setSkillError((e as Error).message); }
     setUploading(false);
   }
@@ -97,14 +99,19 @@ export default function AgentPanel() {
       <div className="panel-body">
         {tab === "general" && (
           <>
+            <div className="sect first">Identity</div>
             <div className="row">
               <div className={`field ${mark(at("name"))}`}>
-                <label>Name <Req /></label>
+                <label>Name <Req />
+                  <InfoTip text="What the canvas shows, and what a parent agent calls this one by." />
+                </label>
                 <input className={`input ${mark(at("name"))}`} value={agent.name} onChange={(e) => set({ name: e.target.value })} />
                 <Issues list={at("name")} />
               </div>
               <div className={`field ${mark(at("id"))}`}>
-                <label>ID <Req /></label>
+                <label>ID <Req />
+                  <InfoTip text="This agent's short name in files and folders: prompts/<id>.md, and its skills, MCP and hook folders. Lowercase letters, digits and dashes. It can't change once the agent has skills or folders." />
+                </label>
                 <input
                   className={`input mono ${idErr ? "error" : mark(at("id"))}`}
                   value={idText}
@@ -122,13 +129,10 @@ export default function AgentPanel() {
             </div>
             {idErr && <p className="hint" style={{ color: "var(--danger)", marginTop: -8 }}>IDs must be unique, lowercase letters, digits or dashes.</p>}
             <Issues list={at("sub-agents")} />
+            <div className="sect">Purpose</div>
             <div className={`field ${mark(at("description"))}`}>
-              <label>Description
-                {isRoot && (
-                  <span className="info-tip" tabIndex={0} data-tip="This text is shown on the family’s card on the home screen." aria-label="This text is shown on the family’s card on the home screen.">
-                    <Info size={12} />
-                  </span>
-                )}
+              <label>Description <Req />
+                <InfoTip text={isRoot ? "This text is shown on the family’s card on the home screen." : "A parent agent reads this to decide when to call this one."} />
               </label>
               <textarea className={`textarea ${mark(at("description"))}`} style={{ minHeight: 64 }} value={agent.description} placeholder="What does this agent do? Parents read this to decide when to call it."
                 onChange={(e) => set({ description: e.target.value })} />
@@ -139,9 +143,10 @@ export default function AgentPanel() {
 
         {tab === "prompt" && (
           <div className={`field ${mark(at("prompt"))}`}>
-            <label>System prompt</label>
+            <label>System prompt
+              <InfoTip text={`The agent's instructions. It is saved as prompts/${agent.id}.md in the family. Protean also writes the <sub_agents>, <agent_tools> and <skills> blocks here, listing what this agent can call and use, and writes a block again when its sub-agents or skills change. You can edit them; writing a block again replaces your edits to it.`} />
+            </label>
             <textarea className={`textarea mono ${mark(at("prompt"))}`} style={{ minHeight: 360 }} placeholder="You are…" value={agent.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} />
-            <span className="hint">Saved as prompts/{agent.id}.md</span>
             <Issues list={at("prompt")} />
           </div>
         )}
@@ -161,7 +166,10 @@ export default function AgentPanel() {
             {toolsTab === "mcps" && <McpEditor draft={draft.name} agentId={agent.id} value={agent.mcps} issues={mine} onChange={(mcps) => set({ mcps })} />}
             {toolsTab === "sub-agents" && (
               <div className="field">
-                {agent["sub-agents"].length === 0 && <span className="hint">None. Use the + button on the canvas to add one.</span>}
+                <label>Sub-agents
+                  <InfoTip text="Agents this one can call as tools; each is described to it by its description. Add one with the + button on the canvas." />
+                </label>
+                {agent["sub-agents"].length === 0 && <span className="hint">None yet.</span>}
                 {agent["sub-agents"].map((c) => (
                   <button key={c.id} className={`child-link ${mark(ofAgent(issues, c.id))}`} title={childLevel(c.id) ? "This agent has something to fix" : undefined} onClick={() => select(c.id)}>
                     {c.name || c.id}
@@ -174,6 +182,11 @@ export default function AgentPanel() {
 
         {tab === "skills" && (
           <>
+            <div className="field" style={{ marginBottom: 8 }}>
+              <label>Skills
+                <InfoTip text="Folders of instructions and scripts this agent can use. A skill folder must contain SKILL.md; its name becomes the skill's id, and uploading the same name again replaces it. Removing a skill only unlists it: the folder stays until you save." />
+              </label>
+            </div>
             {agent.skills.length === 0 && <p className="hint" style={{ marginTop: 0 }}>No skills attached.</p>}
             {agent.skills.map((s) => (
               <SkillRow key={s.id} draft={draft.name} agentId={agent.id} skill={s} issues={ofItem(mine, "skill", s.id)} onRemove={() => dropSkill(s.id)}
@@ -185,7 +198,6 @@ export default function AgentPanel() {
                 // @ts-expect-error webkitdirectory is not in the DOM typings
                 webkitdirectory="" onChange={(e) => { void addSkill(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
             </label>
-            <p className="hint">The folder must contain SKILL.md. Its name becomes the skill’s id; uploading the same name again replaces it.</p>
             {skillNote && <p className="hint">{skillNote}</p>}
             {skillError && <div className="mp-error">{skillError}</div>}
           </>

@@ -10,20 +10,22 @@ A server that does not pass raises `Failure`: the field of its entry to point at
 """
 
 import asyncio
+import contextlib
 import ipaddress
 import json
 import socket
 import ssl
 import tempfile
-from collections.abc import Iterable
+from collections import deque
+from collections.abc import AsyncGenerator, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-import httpx
 import httpx2
 from mcp import Client, StdioServerParameters
+from mcp.client.auth import OAuthFlowError, OAuthRegistrationError, OAuthTokenError
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
@@ -32,21 +34,13 @@ from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from protean import config
 from protean.family.schemas import McpEntry
-from protean.runtime import processes, shell
+from protean.runtime import oauth, processes, shell
+from protean.runtime.failure import Failure
 
 SLOW_START = (
     " If it downloads packages on its first run, run the command once in a terminal "
     "and save again."
 )
-
-
-class Failure(Exception):
-    """A server that did not pass: the field of its entry to point at, and what to tell the person."""
-
-    def __init__(self, field: str, message: str) -> None:
-        super().__init__(message)
-        self.field = field
-        self.message = message
 
 
 class _Exited(Exception):
@@ -229,12 +223,52 @@ async def _listening(host: str, port: int) -> bool:
     return True
 
 
-async def _handshake(url: str, headers: dict[str, str]) -> Probed:
+def _metadata_url(mcp: McpEntry) -> str | None:
+    """Where the entry says to read the sign-in server's metadata (`oauth.authServerMetadataUrl`)."""
+    return mcp.oauth.auth_server_metadata_url if mcp.oauth else None
+
+
+async def handshake(
+    url: str,
+    headers: dict[str, str],
+    auth: httpx2.Auth | None = None,
+    metadata_url: str | None = None,
+) -> Probed:
+    """Connect to the server at `url` and list its tools. With an `auth` (a sign-in) the requests
+    carry its token, what it asks of the network is checked (see `oauth.request_guard`), the
+    entry's headers go along on what is asked of the server's own address, and the sign-in
+    server's metadata is read at `metadata_url` when there is one (`oauth.metadata_at`)."""
     timeout = httpx2.Timeout(config.MCP_START_TIMEOUT)
-    async with httpx2.AsyncClient(headers=headers, timeout=timeout) as http:
-        transport = streamable_http_client(url, http_client=http)
-        async with _client(transport) as c:
-            return await _inspect(c)
+    hooks = (
+        {
+            "request": [oauth.metadata_at(metadata_url), oauth.request_guard(url)],
+            "response": [oauth.response_watch(url)],
+        }
+        if auth
+        else {}
+    )
+    sent = oauth.sending(headers) if auth else None
+    # With an auth, this one connection is steps 3-7 (no token, the 401, the metadata, registering),
+    # then 8-9 and 13-14 through the auth's browser step, and 16 (the token on every request). Or,
+    # when the sign-in is already kept, only R1 (renewing) if the token ended or was rejected.
+    try:
+        for again in (True, False):
+            try:
+                async with httpx2.AsyncClient(
+                    headers=headers, timeout=timeout, auth=auth, event_hooks=hooks
+                ) as http:
+                    transport = streamable_http_client(url, http_client=http)
+                    async with _client(transport) as c:
+                        return await _inspect(c)
+            except (Exception, BaseExceptionGroup) as exc:
+                if not oauth.find(exc, oauth.Renewed):
+                    raise
+                if not again:  # a renewed sign-in the server does not take either
+                    raise oauth.NeedsSignIn(None, again=True) from None
+    finally:
+        if sent is not None:
+            oauth.stop_sending(sent)
+    raise AssertionError("unreachable")
 
 
 _DISCOVER = {
@@ -260,7 +294,7 @@ def _said(text: str) -> str:
     return f" It said: “{text[:150]}”" if text and not text.startswith("<") else ""
 
 
-async def _status_of(url: str, headers: dict[str, str]) -> httpx.Response | None:
+async def _status_of(url: str, headers: dict[str, str]) -> httpx2.Response | None:
     """One request of our own, to read what the SDK's message hides: the status."""
     ask = {
         **headers,
@@ -268,26 +302,47 @@ async def _status_of(url: str, headers: dict[str, str]) -> httpx.Response | None
         "Content-Type": "application/json",
     }
     try:
-        async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
+        async with httpx2.AsyncClient(timeout=10, follow_redirects=False) as client:
             return await client.post(url, headers=ask, json=_DISCOVER)
-    except httpx.HTTPError:
+    except httpx2.HTTPError:
         return None
 
 
+async def _offers_sign_in(url: str, response: httpx2.Response) -> bool:
+    """Whether the server that answered 401 offers a sign-in (OAuth): its answer points at the
+    metadata of its protected resource, or that metadata is at the addresses the spec names."""
+    if "resource_metadata" in response.headers.get("www-authenticate", "").lower():
+        return True
+    parts = urlsplit(url)
+    root = f"{parts.scheme}://{parts.netloc}/.well-known/oauth-protected-resource"
+    found = [root + parts.path] if parts.path not in ("", "/") else []
+    try:
+        async with httpx2.AsyncClient(timeout=10, follow_redirects=False) as client:
+            for where in [*found, root]:
+                said = await client.get(where)
+                if said.status_code == 200 and "authorization_servers" in said.text:
+                    return True
+    except httpx2.HTTPError:
+        pass
+    return False
+
+
 def _explain_status(
-    response: httpx.Response, url: str, headers: dict[str, str]
+    response: httpx2.Response,
+    url: str,
+    headers: dict[str, str],
+    signs_in: bool = False,
 ) -> Failure:
     status = response.status_code
     said = _said(response.text)
-    asked_for_oauth = "bearer" in response.headers.get("www-authenticate", "").lower()
     if status == 401:
         sent = any(name.lower() == "authorization" for name in headers)
         if sent:
             message = "Answered 401: the Authorization value was not accepted."
-        elif asked_for_oauth:
-            message = (
-                "Answered 401: the server wants a sign-in. Protean does not do an OAuth "
-                "sign-in: put a token in an Authorization header."
+        elif signs_in:
+            return Failure(
+                "oauth",
+                "Answered 401: this server needs a sign-in. Use Sign in on the server.",
             )
         else:
             message = (
@@ -335,6 +390,16 @@ def _explain_status(
 async def _explain_http(
     exc: BaseException, url: str, headers: dict[str, str], tail: list[str]
 ) -> Failure:
+    if needs := oauth.find(exc, oauth.NeedsSignIn):
+        return Failure("oauth", str(needs))
+    if blocked := oauth.find(exc, oauth.Blocked):
+        return Failure("url", str(blocked))
+    if wrong := oauth.find(exc, oauth.SignInError):
+        return Failure("oauth", str(wrong))
+    if sdk := oauth.find(
+        exc, (OAuthFlowError, OAuthRegistrationError, OAuthTokenError)
+    ):
+        return Failure("oauth", f"The sign-in did not work: {sdk}")
     leaf = _leaf(exc)
     chain = _chain(leaf)
     host, port = address(url)
@@ -376,18 +441,23 @@ async def _explain_http(
             )
         response = await _status_of(url, headers)
         if response is not None and response.status_code >= 300:
-            failure = _explain_status(response, url, headers)
+            signs_in = response.status_code == 401 and await _offers_sign_in(
+                url, response
+            )
+            failure = _explain_status(response, url, headers, signs_in)
             failure.message += _output(tail)
             return failure
         return Failure("url", f"The server answered with an error: {leaf.message}")
     return Failure("url", f"{type(leaf).__name__}: {leaf}{_output(tail)}")
 
 
-async def _external(mcp: McpEntry, headers: dict[str, str]) -> Probed:
+async def _external(
+    mcp: McpEntry, headers: dict[str, str], auth: httpx2.Auth | None
+) -> Probed:
     assert mcp.url
     try:
         async with asyncio.timeout(config.MCP_START_TIMEOUT):
-            return await _handshake(mcp.url, headers)
+            return await handshake(mcp.url, headers, auth, _metadata_url(mcp))
     except TimeoutError:
         raise Failure(
             "url", f"No answer from {mcp.url} within {config.MCP_START_TIMEOUT} s."
@@ -412,9 +482,25 @@ async def _until_listening(
         await asyncio.sleep(0.2)
 
 
-async def _http(
-    mcp: McpEntry, folder: Path, env: dict[str, str], headers: dict[str, str]
-) -> Probed:
+def _no_answer(
+    mcp: McpEntry, proc: asyncio.subprocess.Process, tail: deque[str]
+) -> str:
+    running = "the server is running" if proc.returncode is None else "it ended"
+    return (
+        f"Nothing answered at {mcp.url} within {config.MCP_START_TIMEOUT} s, "
+        f"though {running}. Does it listen on the port in the URL?"
+        f"{SLOW_START}{_output(tail)}"
+    )
+
+
+@contextlib.asynccontextmanager
+async def serving(
+    mcp: McpEntry, folder: Path, env: dict[str, str]
+) -> AsyncGenerator[tuple[asyncio.subprocess.Process, deque[str], float]]:
+    """Start the server of a harness-managed http entry, wait until it listens, and stop it (with
+    everything it started) afterwards. Gives the process, its last lines of output, and the time the
+    server's start-up budget ends (`asyncio.timeout_at`), for what is done with it. Raises
+    `Failure` when it does not start."""
     assert mcp.command and mcp.url
     host, port = address(mcp.url)
     if is_loopback(host) and await _listening(host, port):
@@ -427,10 +513,10 @@ async def _http(
         proc,
         tail,
     ):
+        deadline = asyncio.get_running_loop().time() + config.MCP_START_TIMEOUT
         try:
-            async with asyncio.timeout(config.MCP_START_TIMEOUT):
+            async with asyncio.timeout_at(deadline):
                 await _until_listening(proc, host, port)
-                probed = await _handshake(mcp.url, headers)
         except _Exited as exited:
             await asyncio.sleep(
                 0.1
@@ -441,13 +527,24 @@ async def _http(
                 f"listening.{_output(tail)}",
             ) from None
         except TimeoutError:
-            running = "the server is running" if proc.returncode is None else "it ended"
-            raise Failure(
-                "url",
-                f"Nothing answered at {mcp.url} within {config.MCP_START_TIMEOUT} s, "
-                f"though {running}. Does it listen on the port in the URL?"
-                f"{SLOW_START}{_output(tail)}",
-            ) from None
+            raise Failure("url", _no_answer(mcp, proc, tail)) from None
+        yield proc, tail, deadline
+
+
+async def _http(
+    mcp: McpEntry,
+    folder: Path,
+    env: dict[str, str],
+    headers: dict[str, str],
+    auth: httpx2.Auth | None,
+) -> Probed:
+    assert mcp.url
+    async with serving(mcp, folder, env) as (proc, tail, deadline):
+        try:
+            async with asyncio.timeout_at(deadline):
+                probed = await handshake(mcp.url, headers, auth, _metadata_url(mcp))
+        except TimeoutError:
+            raise Failure("url", _no_answer(mcp, proc, tail)) from None
         except (Exception, BaseExceptionGroup) as exc:
             if isinstance(_leaf(exc), asyncio.CancelledError):
                 raise
@@ -464,10 +561,15 @@ async def _http(
 
 
 async def probe(
-    mcp: McpEntry, folder: Path, env: dict[str, str], headers: dict[str, str]
+    mcp: McpEntry,
+    folder: Path,
+    env: dict[str, str],
+    headers: dict[str, str],
+    auth: httpx2.Auth | None = None,
 ) -> Probed:
     """Reach the server of `mcp`, started in `folder` with `env` when Protean starts it, with
-    `headers` when it is reached by an address. Raises `Failure` when it does not answer."""
+    `headers` (and `auth`, a sign-in) when it is reached by an address. Raises `Failure` when it
+    does not answer."""
     for name, value in headers.items():
         if any(c in value for c in "\r\n\0"):
             raise Failure(
@@ -475,14 +577,46 @@ async def probe(
                 f"The value of {name} has a line break in it (pasted with a trailing newline?).",
             )
     if mcp.managed_by == "external":
-        return await _external(mcp, headers)
+        return await _external(mcp, headers, auth)
     assert mcp.command
     gap = await asyncio.to_thread(shell.lookup, [mcp.command], folder, env)
     if gap:
         raise Failure("command", gap)
     if mcp.transport == "stdio":
         return await _stdio(mcp, folder, env)
-    return await _http(mcp, folder, env, headers)
+    return await _http(mcp, folder, env, headers, auth)
+
+
+async def sign_in(
+    mcp: McpEntry,
+    folder: Path,
+    env: dict[str, str],
+    headers: dict[str, str],
+    auth: httpx2.Auth,
+) -> Probed:
+    """Connect while a person may have to sign in, in a browser, meanwhile (the `auth` asks them
+    through `oauth.Session`). A server Protean starts gets the usual time to start; the connection
+    only the time the person is given (`config.OAUTH_SIGNIN_TIMEOUT`). Raises `Failure`."""
+    assert mcp.url
+
+    async def connect(tail: list[str]) -> Probed:
+        try:
+            async with asyncio.timeout(config.OAUTH_SIGNIN_TIMEOUT):
+                return await handshake(mcp.url or "", headers, auth, _metadata_url(mcp))
+        except TimeoutError:
+            minutes = f"{config.OAUTH_SIGNIN_TIMEOUT / 60:g}"
+            raise Failure(
+                "oauth", f"The sign-in was not finished within {minutes} minutes."
+            ) from None
+        except (Exception, BaseExceptionGroup) as exc:
+            if isinstance(_leaf(exc), asyncio.CancelledError):
+                raise
+            raise await _explain_http(exc, mcp.url or "", headers, tail) from None
+
+    if mcp.managed_by == "external":
+        return await connect([])
+    async with serving(mcp, folder, env) as (_, tail, _):
+        return await connect(list(tail))
 
 
 Severity = Literal["error", "warning"]

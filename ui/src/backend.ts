@@ -1,6 +1,6 @@
 /** The drafts and families endpoints, and the translation between the backend's document
  * (family.json + prompts by agent id) and the UI's family (prompt on each agent). */
-import { api, folderForm, pickable } from "./api";
+import { api, folderForm, pickable, stream, type OnEvent } from "./api";
 import { layout, walk } from "./state/tree";
 import type { Agent, Family } from "./types/family";
 import type { Issue } from "./types/issue";
@@ -17,7 +17,7 @@ export interface DraftSummary {
   editing: boolean; // a saved family of this name exists: these are unsaved changes to it
 }
 export interface Secrets { // by agent id, then MCP id, skill id or hook id
-  mcps: Record<string, Record<string, { clientHeaders: Record<string, string>; serverEnv: Record<string, string> }>>;
+  mcps: Record<string, Record<string, { clientHeaders: Record<string, string>; serverEnv: Record<string, string>; oauthClientSecret?: string | null }>>;
   skills: Record<string, Record<string, Record<string, string>>>; // a skill's environment variables
   hooks: Record<string, Record<string, Record<string, string>>>; // a hook's environment variables
 }
@@ -47,6 +47,11 @@ export const putDraft = (name: string, f: Family, baseUpdatedAt: number | null) 
 /** The issues of the draft as it is on disk: ask after an upload, which changes the folders. */
 export const getIssues = (name: string) => api<Issue[]>(`/drafts/${name}/issues`);
 
+/** The blocks of a prompt that need the draft's folders: the tools block, and the skills block of each
+ * agent in `skills` (skill ids by agent id). The skills are read from the draft's folder, so the upload comes first. */
+export const getPromptSections = (name: string, skills: Record<string, string[]>) =>
+  api<{ tools: string; skills: Record<string, string> }>(`/drafts/${name}/prompt-sections`, "POST", { skills });
+
 /** How many files were stored, and how many the picked folder had left out (see `pickable`). */
 export interface Uploaded { files: number; skipped: number }
 
@@ -69,11 +74,24 @@ export function toFamily(out: Omit<DraftOut, "updatedAt">): Family {
       const v = out.secrets?.mcps?.[a.id]?.[m.id];
       m.clientHeaderValues = v?.clientHeaders ?? {};
       m.serverEnvValues = v?.serverEnv ?? {};
+      m.oauthClientSecretValue = v?.oauthClientSecret ?? "";
     }
     a.position = { x: 0, y: 0 }; // computed below
   });
   layout(family.agents);
   return family;
+}
+
+const empty = (v: unknown) => v == null || (Array.isArray(v) && v.length === 0) || (typeof v === "object" && !Array.isArray(v) && Object.keys(v as object).length === 0);
+/** An optional key with nothing in it is left out of family.json, not written empty. The mandatory
+ * ones (an agent's name and description, an MCP server's id and the like) are text, so they stay. */
+function leaveOutEmpty(a: Agent) {
+  a["sub-agents"].forEach(leaveOutEmpty); // the children first: the walk needs their lists
+  const drop = (o: object, ...keys: string[]) => { for (const k of keys) if (empty((o as Record<string, unknown>)[k])) delete (o as Record<string, unknown>)[k]; };
+  for (const m of a.mcps) drop(m, "clientHeaders", "serverEnv", "args", "disabledTools", "toolAliases", "oauth", "headersHelper", "cwd");
+  for (const s of a.skills) drop(s, "env");
+  for (const h of a.hooks) drop(h, "env", "cwd");
+  drop(a, "mcps", "skills", "hooks", "sub-agents");
 }
 
 /** Every agent gets a prompt file, even an empty one: a saved family needs one for each. */
@@ -94,14 +112,19 @@ function toDoc(f: Family): { family: Omit<Family, "name">; prompts: Record<strin
       delete s.envValues;
     }
     for (const m of a.mcps) { // the values go to the keys folder, the names stay in family.json
-      if (m.clientHeaders?.length || m.serverEnv?.length) {
-        (secrets.mcps[a.id] ??= {})[m.id] = { clientHeaders: m.clientHeaderValues ?? {}, serverEnv: m.serverEnvValues ?? {} };
+      if (m.clientHeaders?.length || m.serverEnv?.length || m.oauth?.clientId) {
+        (secrets.mcps[a.id] ??= {})[m.id] = {
+          clientHeaders: m.clientHeaderValues ?? {}, serverEnv: m.serverEnvValues ?? {}, oauthClientSecret: m.oauthClientSecretValue || null,
+        };
       }
-      delete m.clientHeaderValues; delete m.serverEnvValues;
+      delete m.clientHeaderValues; delete m.serverEnvValues; delete m.oauthClientSecretValue;
+      if (!m.headersHelper) delete m.headersHelper;
+      if (m.oauth && !m.oauth.clientId && !m.oauth.callbackPort && !m.oauth.scopes && !m.oauth.authServerMetadataUrl) delete m.oauth; // nothing set
       if (!m.args?.length) delete m.args;
       if (!m.cwd) delete m.cwd; // no folder chosen
     }
   });
+  leaveOutEmpty(family.agents!);
   return { family: family as Omit<Family, "name">, prompts, secrets };
 }
 
@@ -140,3 +163,23 @@ export const listAgain = (name: string) => api<{ listed: boolean }>(`/families/$
 export interface RevealTarget { scope: "family" | "draft"; name: string; kind?: ItemKind; agentId?: string; itemId?: string }
 /** Ask the backend to open a folder in the system file manager (a browser page cannot). */
 export const revealFolder = (target: RevealTarget) => api<null>("/reveal", "POST", target);
+
+
+/** ---- signing in to an MCP server (OAuth) ---- */
+export type SignInScope = "draft" | "family";
+/** Where the sign-in stands, from what is kept: the server is not asked. */
+export interface SignInStatus { state: "signed-out" | "signed-in" | "expired"; scope: string | null; expiresAt: number | null }
+/** The first event of a sign-in: where the person is to go. */
+export interface SignInStep { authorizationUrl: string; scope: string | null; server: string; redirectUri: string }
+export interface SignedIn { state: SignInStatus["state"]; scope: string | null; expiresAt: number | null; tools: number }
+const signInPath = (scope: SignInScope, name: string, agentId: string, mcpId: string) => `/oauth/${scope}/${name}/${agentId}/${mcpId}`;
+export const signInStatus = (scope: SignInScope, name: string, agentId: string, mcpId: string) =>
+  api<SignInStatus>(signInPath(scope, name, agentId, mcpId));
+/** Sign in: `onEvent` gets `url` (open it), and the promise ends with the result. Aborting `signal` ends the sign-in. */
+export const signIn = (scope: SignInScope, name: string, agentId: string, mcpId: string, onEvent: OnEvent, signal: AbortSignal) =>
+  stream<SignedIn>(`${signInPath(scope, name, agentId, mcpId)}/sign-in`, undefined, onEvent, signal);
+/** For when the browser could not reach Protean: the address it ended at. */
+export const pasteSignIn = (scope: SignInScope, name: string, agentId: string, mcpId: string, url: string) =>
+  api<null>(`${signInPath(scope, name, agentId, mcpId)}/callback`, "POST", { url });
+export const signOut = (scope: SignInScope, name: string, agentId: string, mcpId: string) =>
+  api<null>(signInPath(scope, name, agentId, mcpId), "DELETE");

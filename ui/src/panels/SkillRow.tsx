@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Sparkles, X } from "lucide-react";
+import InfoTip from "../components/InfoTip";
 import Issues from "../components/Issues";
 import RevealButton from "../components/RevealButton";
 import { mark, ofField, worst } from "../state/issues";
@@ -35,10 +36,11 @@ export default function SkillRow({ draft, agentId, skill, issues, onChange, onRe
         <div className="mcp-body">
           <Issues list={issues.filter((i) => i.field !== "env")} />
           <div className={`field ${mark(env)}`} style={{ marginBottom: 0 }}>
-            <label>Environment variables</label>
+            <label>Environment variables
+              <InfoTip text="What this skill's scripts need. The names go into family.json. The values stay on this device, in your keys folder, and are never published." />
+            </label>
             <KeyValueEditor names={skill.env ?? []} values={skill.envValues ?? {}} namePlaceholder="GITHUB_TOKEN" valuePlaceholder="value" issues={env}
               onChange={(env, envValues) => onChange({ ...skill, env: env.length ? env : undefined, envValues })} />
-            <span className="hint">What this skill’s scripts need. The names go into family.json. The values stay on this device, in your keys folder, and are never published.</span>
           </div>
         </div>
       )}

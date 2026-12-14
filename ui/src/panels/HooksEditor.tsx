@@ -7,6 +7,7 @@ import { skippedNote } from "../api";
 import { slugify } from "../state/family";
 import { mark, ofField, ofItem, worst } from "../state/issues";
 import FolderButton from "../components/FolderButton";
+import InfoTip from "../components/InfoTip";
 import Issues from "../components/Issues";
 import Req from "../components/Req";
 import RevealButton from "../components/RevealButton";
@@ -60,16 +61,21 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
       {open && (
         <div className="mcp-body">
           <Issues list={issues.filter((i) => !i.field || !FIELDS.includes(i.field))} />
+          <div className="sect first">Trigger</div>
           <div className="row">
             <div className={`field ${idErr ? "error" : mark(at("id"))}`}>
-              <label>ID <Req /></label>
+              <label>ID <Req />
+                <InfoTip text="A short name for this hook: lowercase letters, digits and dashes, unique among this agent's hooks." />
+              </label>
               <input className={`input mono ${idErr ? "error" : mark(at("id"))}`} value={idText}
                 onChange={(e) => setId(e.target.value.toLowerCase())}
                 onBlur={() => { if (idErr) { setIdText(hook.id); setIdErr(false); } }} />
               <Issues list={at("id")} />
             </div>
             <div className={`field ${mark(at("event"))}`}>
-              <label>Event <Req /></label>
+              <label>Event <Req />
+                <InfoTip text="The moment in the agent's run that fires the hook. They are listed in the order a run goes through them." />
+              </label>
               <select className={`select ${mark(at("event"))}`} value={hook.event} onChange={(e) => onChange({ ...hook, event: e.target.value })}>
                 {EVENTS.map((e) => <option key={e}>{e}</option>)}
               </select>
@@ -77,15 +83,19 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
             </div>
           </div>
           {idErr && <p className="hint" style={{ color: "var(--danger)", marginTop: -8 }}>IDs must be unique, lowercase letters, digits or dashes.</p>}
+          <div className="sect">Action</div>
           <div className={`field ${mark(at("action"))}`}>
-            <label>Command <Req /></label>
+            <label>Command <Req />
+              <InfoTip text="Run with sh -c. The event arrives as JSON on stdin. Name the interpreter (python3 run.py, not ./run.py): files uploaded here have no executable bit." />
+            </label>
             <textarea className={`textarea mono ${mark(at("action")) || (hook.action.trim() ? "" : "todo")}`} style={{ minHeight: 56 }} spellCheck={false}
               placeholder="python3 run.py" value={hook.action} onChange={(e) => onChange({ ...hook, action: e.target.value })} />
-            <span className="hint">Run with <code>sh -c</code>. The event arrives as JSON on stdin. Name the interpreter (<code>python3 run.py</code>, not <code>./run.py</code>): files uploaded here have no executable bit.</span>
             <Issues list={at("action")} />
           </div>
           <div className={`field ${mark(at("cwd"))}`}>
-            <label>Folder</label>
+            <label>Folder
+              <InfoTip text="Optional. The command runs in this folder, and its files are published with the family. Without one it runs in the family folder. Choosing a folder with the same name as an existing one replaces it. Add a .gitignore to leave out what shouldn't be published." />
+            </label>
             {hook.cwd ? (
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <code>hooks/{agentId}/{hook.cwd}/</code>
@@ -95,14 +105,14 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
             ) : (
               <div><FolderButton label="Add a folder" busy={busy} onPick={onFolder} /></div>
             )}
-            <span className="hint">Optional. The command runs in this folder, and its files are published with the family. Without one it runs in the family folder. Choosing a folder with the same name as an existing one replaces it.</span>
             <Issues list={at("cwd")} />
           </div>
           <div className={`field ${mark(at("env"))}`} style={{ marginBottom: 0 }}>
-            <label>Environment variables</label>
+            <label>Environment variables
+              <InfoTip text="What the command needs. The names go into family.json. The values stay on this device, in your keys folder, and are never published." />
+            </label>
             <KeyValueEditor names={hook.env ?? []} values={hook.envValues ?? {}} namePlaceholder="API_KEY" valuePlaceholder="value" issues={at("env")}
               onChange={(env, envValues) => onChange({ ...hook, env: env.length ? env : undefined, envValues })} />
-            <span className="hint">What the command needs. The names go into family.json. The values stay on this device, in your keys folder, and are never published.</span>
           </div>
         </div>
       )}
@@ -146,8 +156,12 @@ export default function HooksEditor({ draft, agentId, value, issues, onChange }:
 
   return (
     <>
-      <p className="hint" style={{ marginTop: 0 }}>When an event happens to this agent, Protean runs the hook’s command with the event as JSON. Hooks of one event run in the order listed.</p>
-      {value.length === 0 && <p className="hint">No hooks yet.</p>}
+      <div className="field" style={{ marginBottom: 8 }}>
+        <label>Hooks
+          <InfoTip text="When an event happens to this agent, Protean runs the hook's command with the event as JSON. Hooks of one event run in the order listed. Removing a hook only unlists it: its folder stays until you save." />
+        </label>
+      </div>
+      {value.length === 0 && <p className="hint" style={{ marginTop: 0 }}>No hooks yet.</p>}
       {value.map((h, i) => {
         const own = ofItem(issues, "hook", h.id);
         return (
@@ -159,7 +173,6 @@ export default function HooksEditor({ draft, agentId, value, issues, onChange }:
         );
       })}
       <button className="btn" style={{ marginTop: 12 }} onClick={add}><Plus size={14} /> Add a hook</button>
-      <p className="hint">Removing a hook only unlists it: its folder stays until you save. Add a .gitignore to a folder to leave out what shouldn’t be published.</p>
       {note && <p className="hint">{note}</p>}
       {error && <div className="mp-error">{error}</div>}
     </>

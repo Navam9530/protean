@@ -494,3 +494,113 @@ def test_only_values_long_enough_to_be_told_apart_are_hidden() -> None:
     hide = readiness._hider(readiness._every_value(secrets))
     assert hide("abc abcd1234 abcd longer-value") == "abc ••• ••• •••"
     assert os.name == "posix"
+
+
+# ---- servers that want a sign-in, and headers that a command prints -------------------------------------------
+
+
+def external(url: str, server_id: str = "docs", **fields) -> dict:
+    return {"id": server_id, "managedBy": "external", "url": url, **fields}
+
+
+def sign_in_to(fake, home, agent: str = "lead", server_id: str = "docs") -> None:
+    """What the editor's Sign in button does, for the draft's server."""
+    from oauth_fake import Fake  # noqa: F401 - the fake is the caller's
+    from signing import drive
+
+    from protean.family import values
+    from protean.family.schemas import McpEntry
+    from protean.runtime import oauth
+
+    server = McpEntry.model_validate(external(fake.url, server_id))
+    t = oauth.target("draft", NAME, agent, server, values.McpValues())
+    assert t
+    asyncio.run(drive(t, server, home / "drafts" / NAME, fake))
+
+
+def test_a_server_that_wants_a_sign_in_blocks_the_save_until_it_is_signed_in_to(
+    client, home
+) -> None:
+    from oauth_fake import Fake
+
+    with Fake() as fake:
+        make_draft(client, home, lead=[external(fake.url)])
+        failure = error(save(client))
+        assert failure["code"] == "not_ready"
+        (issue,) = failure["issues"]
+        assert (issue["kind"], issue["agentId"], issue["itemId"], issue["field"]) == (
+            "mcp",
+            "lead",
+            "docs",
+            "oauth",
+        )
+        assert issue["message"] == (
+            "Answered 401: this server needs a sign-in. Use Sign in on the server."
+        )
+        assert not saved(home)
+        sign_in_to(fake, home)
+        events = save(client)
+        assert final(events, "docs")["state"] == "ok" and saved(home)
+        assert "1 tool" in final(events, "docs")["detail"]
+        # the sign-in is the saved family's now, and the draft's is gone with the draft
+        kept = config.KEYS_DIR / "families" / NAME / "mcps" / "lead" / "docs.json"
+        assert kept.is_file() and not (config.KEYS_DIR / "drafts" / NAME).exists()
+
+
+def test_the_authorization_a_command_prints_is_the_servers_own_and_no_sign_in_is_asked(
+    client, home
+) -> None:
+    from oauth_fake import Fake
+
+    with Fake() as fake:
+        fake.tokens["static"] = {
+            "expires": time.time() + 3600,
+            "scope": "",
+            "client": "x",
+        }
+        helper = """printf '{"Authorization": "Bearer static"}'"""
+        make_draft(client, home, lead=[external(fake.url, headersHelper=helper)])
+        events = save(client)
+        assert final(events, "docs")["state"] == "ok" and saved(home)
+        assert ("POST", "/register") not in fake.log  # nothing was signed in to
+
+
+def test_a_command_that_prints_no_headers_blocks_the_save_and_what_it_printed_is_not_shown(
+    client, home, tmp_path, monkeypatch
+) -> None:
+    printed = tmp_path / "printed"
+    printed.write_text("tok-abc-12345")  # a credential, not JSON
+    monkeypatch.setenv("PRINTED", str(printed))
+    make_draft(
+        client,
+        home,
+        lead=[external("https://x.example/mcp", headersHelper='cat "$PRINTED"')],
+    )
+    events = save(client)
+    (issue,) = error(events)["issues"]
+    assert (issue["kind"], issue["itemId"], issue["field"]) == (
+        "mcp",
+        "docs",
+        "headersHelper",
+    )
+    assert "must print one JSON object" in issue["message"]
+    assert "tok-abc-12345" not in json.dumps(events)
+
+
+def test_a_header_a_command_printed_never_shows_in_a_message(
+    client, home, tmp_path, monkeypatch
+) -> None:
+    from oauth_fake import Fake
+
+    printed = tmp_path / "printed"
+    printed.write_text('{"X-Api-Key": "key-abcdef-123456"}')
+    monkeypatch.setenv("PRINTED", str(printed))
+    with Fake() as fake:  # it takes only the tokens it issued
+        make_draft(
+            client, home, lead=[external(fake.url, headersHelper='cat "$PRINTED"')]
+        )
+        events = save(client)
+        assert "key-abcdef-123456" not in json.dumps(events)
+        assert (
+            error(events)["issues"][0]["field"] == "oauth"
+        )  # still a server that wants a sign-in

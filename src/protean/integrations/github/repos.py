@@ -7,7 +7,7 @@ by GitHub, so no author name or email is ever sent.
 import asyncio
 import base64
 
-import httpx
+import httpx2
 
 from protean.core.errors import ALREADY_EXISTS, CONFLICT, GITHUB_ERROR, AppError
 from protean.integrations.github import client
@@ -15,12 +15,12 @@ from protean.integrations.github import client
 EMPTY_REPO_RETRIES = 6  # a repo made a moment ago may not show its first commit yet
 
 
-async def _call(method: str, path: str, body: dict | None = None) -> httpx.Response:
+async def _call(method: str, path: str, body: dict | None = None) -> httpx2.Response:
     """One call with the signed-in user's token (required)."""
     return await client.request(method, path, auth="required", body=body)
 
 
-def _fail(resp: httpx.Response, what: str) -> AppError:
+def _fail(resp: httpx2.Response, what: str) -> AppError:
     try:
         reason = resp.json().get("message", "")
     except ValueError:

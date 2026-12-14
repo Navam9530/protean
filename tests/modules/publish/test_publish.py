@@ -3,9 +3,9 @@ import datetime
 import itertools
 import json
 
-import httpx
+import httpx2
+import httpx2_respx
 import pytest
-import respx
 from helpers import good_files, make_import, parse_events
 
 from protean.family import published
@@ -37,7 +37,9 @@ def saved(client, home) -> None:
 class Github:
     """A fake GitHub that records the writes. `exists` says whether the repo is there."""
 
-    def __init__(self, m: respx.MockRouter, *, exists: bool, topics: list[str]) -> None:
+    def __init__(
+        self, m: httpx2_respx.MockRouter, *, exists: bool, topics: list[str]
+    ) -> None:
         self.m = m
         self.blobs: dict[str, bytes] = {}
         self.tree: list[dict] = []
@@ -45,6 +47,9 @@ class Github:
         self.topics: list[str] | None = None
         self.created: dict | None = None
         self.tag_exists = False
+        self.tagged_version: str | None = (
+            None  # the familyVersion in family.json at the tag
+        )
         self.tags_made: list[str] = []
         self.description: str | None = None
         self.branch_moved = False
@@ -62,56 +67,56 @@ class Github:
             {"path": "old.txt", "mode": "100644", "type": "blob", "sha": "oldfile"},
         ]
 
-        def blob(request: httpx.Request) -> httpx.Response:
+        def blob(request: httpx2.Request) -> httpx2.Response:
             sha = f"b{next(counter)}"
             self.blobs[sha] = base64.b64decode(json.loads(request.content)["content"])
-            return httpx.Response(201, json={"sha": sha})
+            return httpx2.Response(201, json={"sha": sha})
 
-        def new_tree(request: httpx.Request) -> httpx.Response:
+        def new_tree(request: httpx2.Request) -> httpx2.Response:
             self.tree = json.loads(request.content)["tree"]
             same = self.tree == self.remote_as_tree()
-            return httpx.Response(201, json={"sha": "t1" if same else "t2"})
+            return httpx2.Response(201, json={"sha": "t1" if same else "t2"})
 
-        def new_commit(request: httpx.Request) -> httpx.Response:
+        def new_commit(request: httpx2.Request) -> httpx2.Response:
             self.commit = json.loads(request.content)
-            return httpx.Response(201, json={"sha": "c2"})
+            return httpx2.Response(201, json={"sha": "c2"})
 
-        def move(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(422 if self.branch_moved else 200, json={})
+        def move(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(422 if self.branch_moved else 200, json={})
 
-        def tag(request: httpx.Request) -> httpx.Response:
+        def tag(request: httpx2.Request) -> httpx2.Response:
             self.tags_made.append(json.loads(request.content)["ref"])
-            return httpx.Response(201, json={})
+            return httpx2.Response(201, json={})
 
-        def tag_lookup(request: httpx.Request) -> httpx.Response:
-            return httpx.Response(200 if self.tag_exists else 404, json={})
+        def tag_lookup(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200 if self.tag_exists else 404, json={})
 
-        def topics_put(request: httpx.Request) -> httpx.Response:
+        def topics_put(request: httpx2.Request) -> httpx2.Response:
             self.topics = json.loads(request.content)["names"]
-            return httpx.Response(200, json={})
+            return httpx2.Response(200, json={})
 
-        def describe(request: httpx.Request) -> httpx.Response:
+        def describe(request: httpx2.Request) -> httpx2.Response:
             self.description = json.loads(request.content)["description"]
-            return httpx.Response(200, json={})
+            return httpx2.Response(200, json={})
 
-        def create(request: httpx.Request) -> httpx.Response:
+        def create(request: httpx2.Request) -> httpx2.Response:
             self.created = json.loads(request.content)
-            return httpx.Response(201, json={**repo, "topics": []})
+            return httpx2.Response(201, json={**repo, "topics": []})
 
         m.get(REPO).mock(
-            return_value=httpx.Response(200, json=repo)
+            return_value=httpx2.Response(200, json=repo)
             if exists
-            else httpx.Response(404, json={})
+            else httpx2.Response(404, json={})
         )
         m.post(f"{API}/user/repos").mock(side_effect=create)
         m.get(f"{REPO}/git/ref/heads/main").respond(json={"object": {"sha": "c1"}})
         m.get(f"{REPO}/git/commits/c1").mock(
-            side_effect=lambda _: httpx.Response(
+            side_effect=lambda _: httpx2.Response(
                 200, json={"tree": {"sha": self.head_tree}}
             )
         )
         m.get(f"{REPO}/git/trees/t1").mock(
-            side_effect=lambda _: httpx.Response(200, json={"tree": self.remote})
+            side_effect=lambda _: httpx2.Response(200, json={"tree": self.remote})
         )
         m.post(f"{REPO}/git/blobs").mock(side_effect=blob)
         m.post(f"{REPO}/git/trees").mock(side_effect=new_tree)
@@ -143,7 +148,7 @@ class Github:
 
 @pytest.fixture
 def gh():
-    with respx.mock(assert_all_called=False) as m:
+    with httpx2_respx.mock(assert_all_called=False) as m:
 
         def make(*, exists: bool = True, topics=("protean", "agents-marketplace")):
             return Github(m, exists=exists, topics=list(topics))
@@ -263,7 +268,9 @@ def test_a_tag_protean_did_not_publish_is_never_reused(client, gh) -> None:
     g.tag_exists = True  # no record of publishing 0.1.0 from here
     error = failure(publish(client))
     assert (
-        error["code"] == "conflict" and "Change the family version" in error["message"]
+        error["code"] == "conflict"
+        and "already exists" in error["message"]
+        and "Change the family version" in error["message"]
     )
     assert g.blobs == {} and g.commit == {}
 
@@ -278,11 +285,26 @@ def test_a_repo_that_lost_the_marketplace_topic_is_pushed_but_not_re_listed(
 
 
 # ---- refusals ---------------------------------------------------------------------------
-def test_a_repo_not_made_by_protean_is_refused(client, gh) -> None:
-    g = gh(topics=["agents-marketplace"])
+def test_a_repo_that_is_not_a_family_repo_is_refused(client, gh) -> None:
+    g = gh(topics=["agents-marketplace"])  # no protean topic, and no family.json in it
     error = failure(publish(client))
-    assert error["code"] == "not_protean_repo" and "add the topic" in error["message"]
-    assert g.blobs == {} and g.commit == {}
+    assert error["code"] == "not_protean_repo" and "no family.json" in error["message"]
+    assert g.blobs == {} and g.commit == {} and g.topics is None
+
+
+def test_a_family_repo_without_the_topic_is_published_to_and_gets_it_back(
+    client, gh
+) -> None:
+    g = gh(topics=["agents-marketplace", "mine"])  # published by another tool
+    g.remote.append(
+        {"path": "family.json", "mode": "100644", "type": "blob", "sha": "f"}
+    )
+    done(publish(client))
+    assert g.topics == [
+        "agents-marketplace",
+        "mine",
+        "protean",
+    ]  # theirs kept, ours added
 
 
 def test_a_draft_blocks_publishing(client, gh) -> None:

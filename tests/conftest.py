@@ -1,7 +1,6 @@
 import os
 import shutil
 import tempfile
-import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -31,20 +30,3 @@ def home(monkeypatch: pytest.MonkeyPatch) -> Path:
 def client(home: Path) -> Iterator[TestClient]:
     with TestClient(create_app(), base_url="http://localhost") as c:
         yield c
-
-
-@pytest.fixture
-def wait_for():
-    """Poll /status until it reaches a state (the backend polls GitHub in the background)."""
-
-    def _wait(client: TestClient, state: str, timeout: float = 3.0) -> dict:
-        deadline = time.monotonic() + timeout
-        body: dict = {}
-        while time.monotonic() < deadline:
-            body = client.get("/api/auth/github/status").json()
-            if body["state"] == state:
-                return body
-            time.sleep(0.02)
-        raise AssertionError(f"never reached {state!r}; last status: {body}")
-
-    return _wait

@@ -1,26 +1,24 @@
 from fastapi import APIRouter
+from fastapi.responses import StreamingResponse
 
+from protean.core.sse import sse_response
 from protean.identity.profile import Profile
 from protean.modules.auth import login
-from protean.modules.auth.schemas import LoginStatusOut
 
 router = APIRouter(prefix="/auth/github", tags=["auth"])
 
 
-@router.post("/device", response_model=LoginStatusOut)
-async def start_login() -> LoginStatusOut:
-    """Begin GitHub Device Flow. Show `userCode` to the user and send them to `verificationUri`."""
-    return await login.start()
+@router.post("/device")
+async def start_login() -> StreamingResponse:
+    """Sign in with GitHub (Device Flow), streaming the progress.
 
-
-@router.get("/status", response_model=LoginStatusOut)
-def login_status() -> LoginStatusOut:
-    return login.status()
-
-
-@router.post("/cancel", response_model=LoginStatusOut)
-async def cancel_login() -> LoginStatusOut:
-    return await login.cancel()
+    Events: `code` ({userCode, verificationUri, expiresIn}): show the person the code and send them
+    to the address; then one `done` ({profile}) or one `error` (`already_signed_in`, `busy`,
+    `github_unreachable`, `github_error`, `login_denied`, `login_expired`). The stream is the
+    sign-in: closing it ends it.
+    """
+    # Step 2 of a sign-in (all the steps are listed in `login.py`)
+    return sse_response(login.sign_in())
 
 
 @router.post("/logout", response_model=Profile)

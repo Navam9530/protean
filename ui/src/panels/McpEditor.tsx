@@ -9,14 +9,16 @@ import { mark, ofField, ofItem, worst } from "../state/issues";
 import type { McpEntry } from "../types/family";
 import type { Issue } from "../types/issue";
 import FolderButton from "../components/FolderButton";
+import InfoTip from "../components/InfoTip";
 import Issues from "../components/Issues";
 import Req from "../components/Req";
 import RevealButton from "../components/RevealButton";
 import KeyValueEditor from "./KeyValueEditor";
+import SignIn, { SignInSettings } from "./SignIn";
 import TagInput from "./TagInput";
 
 /** The fields the form shows one by one; an issue about anything else is about the server as a whole. */
-const FIELDS = ["id", "transport", "command", "args", "url", "clientHeaders", "serverEnv", "disabledTools", "toolAliases", "cwd"];
+const FIELDS = ["id", "transport", "command", "args", "url", "clientHeaders", "serverEnv", "disabledTools", "toolAliases", "cwd", "oauth", "headersHelper"];
 
 /** One MCP server. Its form is in three parts: how Protean runs the server (harness-managed only),
  * how a client connects to it, and which of its tools the agent may use. `issues` are the backend's
@@ -88,25 +90,30 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
       {open && (
         <div className="mcp-body">
           <Issues list={issues.filter((i) => !i.field || !FIELDS.includes(i.field))} />
+
+          <div className="sect first">General</div>
           <div className={`field ${mark(at("id"))}`}>
             <label>ID <Req /></label>
             <input className={`input mono ${mark(at("id"))}`} value={mcp.id} onChange={(e) => onChange({ ...mcp, id: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })} />
             <Issues list={at("id")} />
           </div>
           <div className="field">
-            <label>Managed by</label>
+            <label>Managed by <Req />
+              <InfoTip text="Harness: Protean starts and stops this server with the command you give. External: you run the server yourself and Protean only connects to it." />
+            </label>
             <div className="seg">
               <button className={external ? "" : "on"} onClick={() => setManaged("harness")}>Harness</button>
               <button className={external ? "on" : ""} onClick={() => setManaged("external")}>External</button>
             </div>
-            <span className="hint">{external ? "You run this server; Protean only connects." : "Protean starts and stops this server with the command below."}</span>
           </div>
 
           {!external && (
             <>
-              <div className="mcp-group">Server</div>
+              <div className="sect">Server</div>
               <div className={`field ${mark(at("transport"))}`}>
-                <label>Transport</label>
+                <label>Transport <Req />
+                  <InfoTip text="How Protean talks to the server it starts. HTTP: the server listens on a URL. stdio: Protean talks to it through its standard input and output." />
+                </label>
                 <div className="seg">
                   <button className={stdio ? "" : "on"} onClick={() => setTransport("http")}>HTTP</button>
                   <button className={stdio ? "on" : ""} onClick={() => setTransport("stdio")}>stdio</button>
@@ -114,14 +121,17 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
                 <Issues list={at("transport")} />
               </div>
               <div className={`field ${mark(at("command"))}`}>
-                <label>Command <Req /></label>
+                <label>Command <Req />
+                  <InfoTip text="The program that starts the server, such as npx, uvx, node or python3. It runs in the folder below if you add one, otherwise in the family folder." />
+                </label>
                 <input className={`input mono ${mark(at("command")) || ((mcp.command ?? "").trim() ? "" : "todo")}`} placeholder="node" value={mcp.command ?? ""}
                   onChange={(e) => onChange({ ...mcp, command: e.target.value })} />
-                <span className="hint">The program that starts the server, such as <code>npx</code>, <code>uvx</code>, <code>node</code> or <code>python3</code>. It runs in the folder below if you add one, otherwise in the family folder.</span>
                 <Issues list={at("command")} />
               </div>
               <div className={`field ${mark(at("args"))}`}>
-                <label>Arguments</label>
+                <label>Arguments
+                  <InfoTip text="One per row. No shell is involved, so spaces and quotes are not special." />
+                </label>
                 {args.map((a, i) => (
                   <div className="alias-row" key={i}>
                     <input className="input mono" placeholder={i === 0 ? "server.js" : "--flag"} value={a} onChange={(e) => setArgs(args.map((x, j) => (j === i ? e.target.value : x)))} />
@@ -129,17 +139,19 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
                   </div>
                 ))}
                 <div><button className="btn ghost" onClick={() => setArgs([...args, ""])}><Plus size={13} /> Add argument</button></div>
-                <span className="hint">One per row. No shell is involved, so spaces and quotes are not special.</span>
                 <Issues list={at("args")} />
               </div>
               <div className={`field ${mark(at("serverEnv"))}`}>
-                <label>Server environment variables</label>
+                <label>Environment variables
+                  <InfoTip text="Set in the server's environment. The names go into family.json. The values stay on this device, in your keys folder, and are never published." />
+                </label>
                 <KeyValueEditor names={mcp.serverEnv ?? []} values={mcp.serverEnvValues ?? {}} namePlaceholder="JIRA_TOKEN" valuePlaceholder="value" issues={at("serverEnv")}
                   onChange={(serverEnv, serverEnvValues) => onChange({ ...mcp, serverEnv, serverEnvValues })} />
-                <span className="hint">The names go into family.json. The values stay on this device, in your keys folder, and are never published.</span>
               </div>
               <div className={`field ${mark(at("cwd"))}`}>
-                <label>Folder</label>
+                <label>Folder
+                  <InfoTip text="Optional, for a server you wrote yourself: the command runs in this folder, and its files are published with the family. A published server needs only its command. Choosing a folder with the same name as an existing one replaces it." />
+                </label>
                 {mcp.cwd ? (
                   <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                     <code>mcps/{agentId}/{mcp.cwd}/</code>
@@ -149,7 +161,7 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
                 ) : (
                   <div><FolderButton label="Add a folder" busy={busy} onPick={(f) => void pick(f)} /></div>
                 )}
-                <span className="hint">{uploaded ?? "Optional, for a server you wrote yourself: the command runs in this folder, and its files are published with the family. A published server needs only its command. Choosing a folder with the same name as an existing one replaces it."}</span>
+                {uploaded && <span className="hint">{uploaded}</span>}
                 <Issues list={at("cwd")} />
                 {problem && <div className="mp-error">{problem}</div>}
               </div>
@@ -158,29 +170,48 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
 
           {!stdio && (
             <>
-              {!external && <div className="mcp-group">Client</div>}
+              <div className="sect">Connection</div>
               <div className={`field ${mark(at("url"))}`}>
-                <label>URL <Req /></label>
+                <label>URL <Req />
+                  <InfoTip text="Where the server listens, for example https://example.com/mcp." />
+                </label>
                 <input className={`input mono ${mark(at("url"))}`} placeholder="https://example.com/mcp" value={mcp.url ?? ""} onChange={(e) => onChange({ ...mcp, url: e.target.value })} />
                 <Issues list={at("url")} />
               </div>
               <div className={`field ${mark(at("clientHeaders"))}`}>
-                <label>Client headers</label>
+                <label>Client headers
+                  <InfoTip text="Headers Protean sends with every request, such as an API key. The names go into family.json. The values stay on this device, in your keys folder, and are never published." />
+                </label>
                 <KeyValueEditor names={mcp.clientHeaders ?? []} values={mcp.clientHeaderValues ?? {}} namePlaceholder="Authorization" valuePlaceholder="Bearer …" issues={at("clientHeaders")}
                   onChange={(clientHeaders, clientHeaderValues) => onChange({ ...mcp, clientHeaders, clientHeaderValues })} />
-                <span className="hint">The names go into family.json. The values stay on this device, in your keys folder, and are never published.</span>
               </div>
+
+              <div className="sect">Authentication</div>
+              <SignIn draft={draft} agentId={agentId} mcp={mcp} issues={issues} />
+              <div className={`field ${mark(at("headersHelper"))}`}>
+                <label>Headers command
+                  <InfoTip text={'Optional. A command that prints the headers to send as one JSON object, such as {"Authorization": "Bearer …"}. It runs each time Protean connects, in the family folder, and a header it prints replaces a client header of the same name. For short-lived tokens.'} />
+                </label>
+                <input className={`input mono ${mark(at("headersHelper"))}`} placeholder="get-token --as-header" value={mcp.headersHelper ?? ""}
+                  onChange={(e) => onChange({ ...mcp, headersHelper: e.target.value || undefined })} />
+                <Issues list={at("headersHelper")} />
+              </div>
+              <SignInSettings mcp={mcp} onChange={onChange} />
             </>
           )}
 
-          {!external && <div className="mcp-group">Tools</div>}
+          <div className="sect">Tools</div>
           <div className={`field ${mark(at("disabledTools"))}`}>
-            <label>Disabled tools</label>
+            <label>Disabled tools
+              <InfoTip text="Tools the agent may not use, even though the server lists them." />
+            </label>
             <TagInput value={mcp.disabledTools ?? []} onChange={(v) => onChange({ ...mcp, disabledTools: v.length ? v : undefined })} placeholder="delete_file, ..." />
             <Issues list={at("disabledTools")} />
           </div>
           <div className={`field ${mark(at("toolAliases"))}`} style={{ marginBottom: 0 }}>
-            <label>Tool aliases</label>
+            <label>Tool aliases
+              <InfoTip text="Rename a tool for the agent: the tool's name on the server on the left, the name the agent sees on the right." />
+            </label>
             {aliases.map(([k, v], i) => (
               <div className="alias-row" key={i}>
                 <input className="input mono" placeholder="tool" value={k} onChange={(e) => setAliases(aliases.map((r, j) => (j === i ? [e.target.value, r[1]] : r)))} />
@@ -202,7 +233,12 @@ export default function McpEditor({ draft, agentId, value, issues, onChange }: {
   const [added, setAdded] = useState<number | null>(null); // a server just added opens so it can be set up; the rest start collapsed, unless one has an error
   return (
     <>
-      {value.length === 0 && <p className="hint" style={{ marginTop: 0 }}>No MCP servers yet. Tool lists are never stored; Protean asks the server each time.</p>}
+      <div className="field" style={{ marginBottom: 8 }}>
+        <label>MCP servers
+          <InfoTip text="Tool servers this agent can use. Protean never stores a server's tool list; it asks the server each time." />
+        </label>
+      </div>
+      {value.length === 0 && <p className="hint" style={{ marginTop: 0 }}>No MCP servers yet.</p>}
       {value.map((m, i) => {
         const mine = ofItem(issues, "mcp", m.id);
         return (

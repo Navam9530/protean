@@ -1,8 +1,9 @@
-"""GitHub calls for signing in: device code, token poll and the user profile."""
+"""GitHub calls for signing in: device code, token poll, renewing a token and the user profile."""
 
 from dataclasses import dataclass
+from typing import Any
 
-import httpx
+import httpx2
 
 from protean import config
 from protean.core import network
@@ -25,13 +26,19 @@ class DeviceCode:
 
 @dataclass(frozen=True)
 class TokenPoll:
-    """One poll result: a granted token, or `error` saying why not yet."""
+    """What the token endpoint answered, to a poll or to a renewal: a token, or `error` saying why not.
+
+    A token that expires comes with a `refresh_token` and the seconds each of them lasts."""
 
     access_token: str | None = None
     scope: str = ""
+    refresh_token: str | None = None
+    expires_in: int | None = None  # None: the token never ends
+    refresh_token_expires_in: int | None = None
     error: str | None = (
-        None  # authorization_pending, slow_down, expired_token, access_denied, ...
+        None  # authorization_pending, slow_down, expired_token, access_denied, bad_refresh_token, ...
     )
+    description: str = ""
     interval: int | None = None  # new interval, sent with slow_down
 
 
@@ -53,12 +60,20 @@ class GithubError(Exception):
         self.code = code
         self.description = description or code
 
+    @property
+    def shown(self) -> str:
+        """What to tell the person: GitHub's words, then its error code (words such as "please try
+        again" alone do not say what to look up)."""
+        if self.description == self.code:
+            return self.code
+        return f"{self.description} ({self.code})"
+
 
 async def _send(method: str, url: str, **kwargs) -> dict:
     try:
         resp = await network.client().request(method, url, **kwargs)
         body = resp.json()
-    except httpx.HTTPError as exc:
+    except httpx2.HTTPError as exc:
         raise GithubUnavailable(str(exc) or type(exc).__name__) from exc
     except ValueError as exc:
         raise GithubUnavailable("GitHub returned a non-JSON response") from exc
@@ -68,6 +83,7 @@ async def _send(method: str, url: str, **kwargs) -> dict:
 
 
 async def request_device_code(scope: str) -> DeviceCode:
+    """Step 4 of a sign-in (see modules/auth/login.py): the codes, and how often to ask."""
     body = await _send(
         "POST",
         DEVICE_CODE_URL,
@@ -88,21 +104,54 @@ async def request_device_code(scope: str) -> DeviceCode:
         raise GithubUnavailable("Unexpected device-code response from GitHub") from exc
 
 
+def _seconds(value: Any) -> int | None:
+    try:
+        return int(value) if value is not None else None
+    except TypeError, ValueError:
+        return None
+
+
+def _answer(body: dict) -> TokenPoll:
+    """The token endpoint's answer, a token or an error, the same for a poll and a renewal."""
+    if "access_token" in body:
+        return TokenPoll(
+            access_token=body["access_token"],
+            scope=body.get("scope", ""),
+            refresh_token=body.get("refresh_token") or None,
+            expires_in=_seconds(body.get("expires_in")),
+            refresh_token_expires_in=_seconds(body.get("refresh_token_expires_in")),
+        )
+    return TokenPoll(
+        error=body.get("error", "unknown_error"),
+        description=body.get("error_description", ""),
+        interval=body.get("interval"),
+    )
+
+
 async def poll_token(device_code: str) -> TokenPoll:
+    """Step 8: has the person approved the code? The answer is a token pair (step 9) or an error."""
     form = {
         "client_id": config.GITHUB_CLIENT_ID,
         "device_code": device_code,
         "grant_type": DEVICE_GRANT,
     }
-    body = await _send("POST", TOKEN_URL, data=form, headers=JSON)
-    if "access_token" in body:
-        return TokenPoll(access_token=body["access_token"], scope=body.get("scope", ""))
-    return TokenPoll(
-        error=body.get("error", "unknown_error"), interval=body.get("interval")
-    )
+    return _answer(await _send("POST", TOKEN_URL, data=form, headers=JSON))
+
+
+async def renew_token(refresh_token: str) -> TokenPoll:
+    """R1: trade a refresh token for a new pair. A token got by the device flow needs no client secret.
+    GitHub retires the refresh token it is given, and says `bad_refresh_token` for one that has
+    been used or has ended."""
+    form = {
+        "client_id": config.GITHUB_CLIENT_ID,
+        "grant_type": "refresh_token",
+        "refresh_token": refresh_token,
+    }
+    return _answer(await _send("POST", TOKEN_URL, data=form, headers=JSON))
 
 
 async def get_user(access_token: str) -> GithubUser:
+    """Step 10: who the token belongs to."""
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Accept": "application/vnd.github+json",

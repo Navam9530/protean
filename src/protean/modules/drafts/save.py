@@ -3,8 +3,8 @@
 A stream (stages schema, agents, keys, readiness, workspace, promote, then `done` or
 `error`). The draft is checked the same way an import is, plus the values, then readiness (its MCP
 servers are started and its hook commands read: see `runtime/readiness.py`), then the workspace.
-Promoting copies exactly what family.json lists, bumps the version if the family changed, swaps the
-folder in, and deletes the draft. A draft that fails stays as it is, so nothing is lost.
+Promoting copies exactly what family.json lists, bumps the version if the family changed (or, on a
+first save, if the person asked), swaps the folder in, and deletes the draft. A draft that fails stays as it is, so nothing is lost.
 """
 
 import contextlib
@@ -26,7 +26,7 @@ from protean.family.folder import (
 from protean.family.schemas import read_family
 from protean.family.validation import collect, integrity, workspace
 from protean.family.validation.stream import Checked, validate
-from protean.runtime import readiness
+from protean.runtime import oauth, readiness
 
 _saving: set[str] = (
     set()
@@ -45,7 +45,7 @@ def _saved_version(saved) -> str | None:
         return None
 
 
-def _promote(name: str, kind: version.Bump) -> dict:
+def _promote(name: str, kind: version.Bump | None) -> dict:
     """Copy the draft into families/. Synchronous with no awaits, like every draft operation.
 
     The draft may have been edited since it was checked, so what is promoted is checked again.
@@ -64,11 +64,13 @@ def _promote(name: str, kind: version.Bump) -> dict:
     try:
         copy_family(draft, tmp, family)
         changed = before is None or differs(tmp, saved)
-        bumped = before is not None and changed
-        if bumped:  # an edit of a saved family: its version goes up, from the saved one
-            assert before is not None
+        # an edit of a saved family goes up from the saved version, a patch unless told; a first
+        # save keeps the draft's version unless the person chose to bump it
+        bumped = changed if before is not None else kind is not None
+        if bumped:
+            base = before if before is not None else family.family_version
             family = family.model_copy(
-                update={"family_version": version.bump(before, kind)}
+                update={"family_version": version.bump(base, kind or "patch")}
             )
             (tmp / "family.json").write_text(family_json(family), encoding="utf-8")
         if changed:
@@ -83,6 +85,10 @@ def _promote(name: str, kind: version.Bump) -> dict:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)  # gone already when it was swapped in
     values.promote(name)  # values are settings: they follow every save, changed or not
+    oauth.forget(
+        "draft", name
+    )  # the sign-ins went with them: what is in memory is stale
+    oauth.forget("family", name)
     shutil.rmtree(draft, ignore_errors=True)
     return {
         "name": name,
@@ -92,7 +98,7 @@ def _promote(name: str, kind: version.Bump) -> dict:
     }
 
 
-async def save(name: str, kind: version.Bump) -> AsyncGenerator[Event]:
+async def save(name: str, kind: version.Bump | None) -> AsyncGenerator[Event]:
     draft = config.DRAFTS_DIR / name
     if not (draft / "family.json").is_file():
         raise AppError(404, NOT_FOUND, f"There is no draft named “{name}”.")

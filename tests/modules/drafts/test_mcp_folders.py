@@ -4,9 +4,9 @@ folder."""
 
 import json
 
-import httpx
+import httpx2
+import httpx2_respx
 import pytest
-import respx
 from helpers import family, good_files, make_import, make_zip, parse_events
 
 from protean.identity import profile
@@ -55,6 +55,7 @@ def set_mcps(client, mcps, agent="root") -> None:
         child = {
             "id": agent,
             "name": agent,
+            "description": "An agent.",
             "mcps": mcps,
             "skills": [],
             "sub-agents": [],
@@ -179,9 +180,9 @@ def test_an_import_whose_server_names_a_missing_folder_fails(client, home) -> No
     fam = family()
     fam["agents"]["mcps"] = [FILES]
     files = good_files(**{"family.json": json.dumps(fam)})
-    with respx.mock as m:
+    with httpx2_respx.mock as m:
         m.get("https://api.github.com/repos/me/code-crew/zipball").mock(
-            return_value=httpx.Response(200, content=make_zip(files))
+            return_value=httpx2.Response(200, content=make_zip(files))
         )
         events = parse_events(client.post("/api/imports/github/me/code-crew").text)
     assert events[-1][0] == "error" and "mcps/lead/code/" in events[-1][1]["message"]
@@ -208,7 +209,14 @@ def test_a_server_folder_is_opened_by_its_cwd(client, home, draft, monkeypatch) 
 
 
 def helper_files(mcps, name="helper", prompt="You help.", **extra) -> dict:
-    root = {"id": "helper", "name": name, "mcps": mcps, "skills": [], "sub-agents": []}
+    root = {
+        "id": "helper",
+        "name": name,
+        "description": "Coordinates the family and delegates work to sub-agents.",
+        "mcps": mcps,
+        "skills": [],
+        "sub-agents": [],
+    }
     return {
         "family.json": json.dumps(family(agents=root)),
         "prompts/helper.md": prompt,

@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from protean.core.patterns import ID_PATTERN
-from protean.family import issue, values
+from protean.family import issue, prompt_sections, values
 from protean.family.folder import agent_dicts
 from protean.family.issue import Issue
 from protean.family.schemas import Family
@@ -118,7 +118,6 @@ def value_issues(scope: values.Scope, name: str, family: dict) -> list[Issue]:
 def advice(family: dict, prompts: dict[str, str]) -> list[Issue]:
     """Things worth fixing that do not stop a save."""
     found: list[Issue] = []
-    root = family.get("agents")
     for agent in agent_dicts(family):
         agent_id = agent.get("id") if isinstance(agent.get("id"), str) else None
 
@@ -135,14 +134,9 @@ def advice(family: dict, prompts: dict[str, str]) -> list[Issue]:
 
         if not str(agent.get("name") or "").strip():
             note("name", "Give it a name: a parent calls its sub-agents by name.")
-        if not str(agent.get("description") or "").strip():
-            why = (
-                "it is shown on the family’s card"
-                if agent is root
-                else "a parent reads it to decide when to call this agent"
-            )
-            note("description", f"Add a description: {why}.")
-        if not (prompts.get(agent_id or "") or "").strip():
+        # The blocks Protean writes (sub-agents, tools, skills) are not instructions.
+        own = prompt_sections.without_blocks(prompts.get(agent_id or "") or "")
+        if not own.strip():
             note("prompt", "No prompt yet: the agent has no instructions.")
     for agent in agent_dicts(family):
         hooks = [h for h in agent.get("hooks") or [] if isinstance(h, dict)]

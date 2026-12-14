@@ -10,10 +10,10 @@ export class ApiError extends Error {
 const NETWORK = "Cannot reach the Protean backend. Is it running?";
 
 /** A JSON object becomes a JSON body; FormData (uploads) is sent as it is. */
-function init(method: string, body?: unknown): RequestInit {
-  if (body === undefined) return { method };
-  if (body instanceof FormData) return { method, body };
-  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+function init(method: string, body?: unknown, signal?: AbortSignal): RequestInit {
+  if (body === undefined) return { method, signal };
+  if (body instanceof FormData) return { method, body, signal };
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal };
 }
 
 async function failure(res: Response): Promise<ApiError> {
@@ -38,13 +38,14 @@ export type OnEvent = (event: string, data: Record<string, any>) => void;
 /**
  * POST and read the server-sent events. Resolves with the `done` data, rejects with an ApiError
  * for an `error` event (or a failure before streaming started, which is a normal error response).
+ * Aborting `signal` ends the operation on the backend too, and rejects with the code `aborted`.
  */
-export async function stream<T>(path: string, body: unknown, onEvent: OnEvent): Promise<T> {
+export async function stream<T>(path: string, body: unknown, onEvent: OnEvent, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`/api${path}`, init("POST", body));
+    res = await fetch(`/api${path}`, init("POST", body, signal));
   } catch {
-    throw new ApiError("network", NETWORK);
+    throw new ApiError(signal?.aborted ? "aborted" : "network", signal?.aborted ? "Cancelled." : NETWORK);
   }
   if (!res.ok) throw await failure(res);
   if (!res.body) throw new ApiError("unknown", "The backend sent no data.");
@@ -55,7 +56,7 @@ export async function stream<T>(path: string, body: unknown, onEvent: OnEvent): 
     try {
       chunk = await reader.read();
     } catch {
-      throw new ApiError("network", "The connection to the backend was lost.");
+      throw new ApiError(signal?.aborted ? "aborted" : "network", signal?.aborted ? "Cancelled." : "The connection to the backend was lost.");
     }
     if (chunk.done) throw new ApiError("unknown", "The operation ended without a result.");
     buffer += chunk.value;

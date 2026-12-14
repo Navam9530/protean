@@ -165,6 +165,13 @@ def test_the_bump_size_is_the_users_choice(client, home, bump, expected) -> None
     assert done(save(client, bump=bump))["familyVersion"] == expected
 
 
+def test_a_first_save_can_bump_the_version_it_came_with(client, home) -> None:
+    draft_from_import(client, home)
+    result = done(save(client, bump="minor"))
+    assert result["familyVersion"] == "0.2.0" and result["bumped"] is True
+    assert saved_version(home) == "0.2.0"
+
+
 def test_an_edit_with_no_changes_saves_nothing_and_keeps_the_version(
     client, home
 ) -> None:

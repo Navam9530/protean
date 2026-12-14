@@ -11,6 +11,8 @@ FORBIDDEN_ORIGIN = "forbidden_origin"
 ALREADY_SIGNED_IN = "already_signed_in"
 GITHUB_UNREACHABLE = "github_unreachable"
 GITHUB_ERROR = "github_error"
+LOGIN_DENIED = "login_denied"  # the person said no on GitHub
+LOGIN_EXPIRED = "login_expired"  # the code was not approved in time
 RATE_LIMITED = "rate_limited"
 REPO_NOT_FOUND = "repo_not_found"
 INVALID_FAMILY = "invalid_family"
@@ -28,6 +30,7 @@ DRAFT_EXISTS = "draft_exists"
 NOT_PROTEAN_REPO = "not_protean_repo"
 NOT_READY = "not_ready"  # a server or hook command of the family did not pass its check
 BUSY = "busy"  # the same thing is already being done
+SIGN_IN_FAILED = "sign_in_failed"  # signing in to an MCP server did not work
 INTERNAL = "internal_error"
 
 

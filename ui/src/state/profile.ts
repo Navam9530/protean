@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { api, ApiError } from "../api";
+import { api, ApiError, stream } from "../api";
 
 export interface ProfileData {
   source: "hostname" | "github" | null; // null until the first-run choice is made
@@ -7,19 +7,19 @@ export interface ProfileData {
   avatarUrl: string | null;
 }
 
+/** A sign-in with GitHub that has not ended: waiting (for the code, then for the approval), or how it ended. */
 export interface LoginStatus {
-  state: "idle" | "pending" | "authorized" | "denied" | "expired" | "error";
-  userCode?: string;
+  state: "pending" | "denied" | "expired" | "error";
+  userCode?: string; // once GitHub has given one
   verificationUri?: string;
-  expiresIn?: number;
+  expiresAt?: number; // when the code ends, in milliseconds since 1970
   error?: string | null;
-  profile?: ProfileData | null;
 }
 
 interface Profile extends ProfileData {
   loaded: boolean;
   loadError: string | null;
-  login: LoginStatus | null; // null = choice screen, otherwise device-flow progress
+  login: LoginStatus | null; // null = choice screen, otherwise device-flow progress (told by a stream, not asked for)
   /** Re-opens the sign-in popup (after the user previously skipped it). */
   authOpen: boolean;
   load: () => Promise<void>;
@@ -31,25 +31,11 @@ interface Profile extends ProfileData {
   logout: () => Promise<void>;
 }
 
-const POLL_MS = 2000;
-let timer: ReturnType<typeof setInterval> | undefined;
-const stopPolling = () => { clearInterval(timer); timer = undefined; };
+let signing: AbortController | undefined; // the sign-in going on: aborting it ends it on the backend too
 
 export const useProfile = create<Profile>()((set, get) => {
   const apply = (p: ProfileData) => set({ ...p, loaded: true, loadError: null });
   const fail = (e: unknown) => set({ login: { state: "error", error: (e as Error).message } });
-
-  async function poll() {
-    try {
-      const s = await api<LoginStatus>("/auth/github/status");
-      if (s.state === "pending") return set({ login: s });
-      stopPolling();
-      if (s.state === "authorized") {
-        await get().load();
-        set({ login: null, authOpen: false });
-      } else set({ login: s });
-    } catch (e) { stopPolling(); fail(e); }
-  }
 
   return {
     source: null,
@@ -67,27 +53,39 @@ export const useProfile = create<Profile>()((set, get) => {
     openAuth: () => set({ authOpen: true, login: null }),
     closeAuth: () => { void get().backToChoice(); set({ authOpen: false }); },
 
+    // The steps of a sign-in are listed in src/protean/modules/auth/login.py. This is the UI's part:
+    // step 1 (the blank tab), step 2 (the stream), steps 5-6 (the code arrives; show it, point the tab) and step 12 (done).
     startLogin: async () => {
-      // Open the tab now, inside the click, or the popup blocker stops it; point it at GitHub once we have the URL.
+      // Step 1: open the tab now, inside the click, or the popup blocker stops it; point it at GitHub once we have the URL.
       const tab = window.open("about:blank", "_blank");
+      let sent = false; // the tab has been pointed at GitHub
+      signing?.abort();
+      const mine = (signing = new AbortController());
+      set({ login: { state: "pending" } });
       try {
-        const s = await api<LoginStatus>("/auth/github/device", "POST");
-        set({ login: s });
-        if (tab && s.verificationUri) { tab.opener = null; tab.location.href = s.verificationUri; }
-        else tab?.close();
-        stopPolling();
-        timer = setInterval(poll, POLL_MS);
+        // Step 2: the backend polls GitHub (steps 8-9) and tells us: `code` when the person is to approve it, then `done`.
+        const done = await stream<{ profile: ProfileData }>("/auth/github/device", undefined, (event, data) => {
+          if (event !== "code") return; // steps 5-6: show the code (the dialog does) and point the tab at GitHub
+          set({ login: { state: "pending", userCode: data.userCode, verificationUri: data.verificationUri, expiresAt: Date.now() + data.expiresIn * 1000 } });
+          if (tab && data.verificationUri) { tab.opener = null; tab.location.href = data.verificationUri; sent = true; }
+          else tab?.close();
+        }, mine.signal);
+        apply(done.profile); // step 12: the `done` event carries the profile, so there is nothing to ask for
+        set({ login: null, authOpen: false });
       } catch (e) {
-        tab?.close();
-        if (e instanceof ApiError && e.code === "already_signed_in") { await get().load(); set({ login: null, authOpen: false }); }
+        if (mine.signal.aborted) return; // the person went back: there is nothing to show
+        if (!sent) tab?.close();
+        const err = e as ApiError;
+        if (err.code === "already_signed_in") { await get().load(); set({ login: null, authOpen: false }); }
+        else if (err.code === "login_denied") set({ login: { state: "denied" } });
+        else if (err.code === "login_expired") set({ login: { state: "expired" } });
         else fail(e);
       }
     },
     backToChoice: async () => {
-      stopPolling();
-      const pending = get().login?.state === "pending";
+      signing?.abort(); // ends the sign-in on the backend: nothing goes on polling GitHub
+      signing = undefined;
       set({ login: null });
-      if (pending) await api("/auth/github/cancel", "POST").catch(() => {});
     },
     logout: async () => {
       try { apply(await api<ProfileData>("/auth/github/logout", "POST")); }

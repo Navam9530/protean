@@ -53,12 +53,14 @@ def test_a_blank_draft_only_wants_a_prompt(draft) -> None:
     ] == [("warning", "agent", "root", "prompt")]
 
 
-def test_a_new_sub_agent_has_warnings_not_errors(client, draft) -> None:
+def test_a_blank_description_is_an_error_and_a_missing_prompt_a_warning(
+    client, draft
+) -> None:
     draft["family"]["agents"]["sub-agents"] = [agent("helper", description="")]
     draft["prompts"] = {"root": "You lead.", "helper": ""}
     issues = put(client, draft)
     assert {(i["severity"], i["agentId"], i["field"]) for i in issues} == {
-        ("warning", "helper", "description"),
+        ("error", "helper", "description"),  # mandatory: a parent reads it
         ("warning", "helper", "prompt"),
     }
 

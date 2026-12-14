@@ -70,7 +70,7 @@ def upload_skill(client, agent_id: str, skill: str, text: str) -> None:
     )
     assert r.status_code == 200
     doc = client.get(URL).json()
-    agent(doc["family"]["agents"], agent_id)["skills"].append(
+    agent(doc["family"]["agents"], agent_id).setdefault("skills", []).append(
         {"id": skill}
     )  # as the UI does
     assert client.put(URL, json=doc).status_code == 200
@@ -168,7 +168,7 @@ def test_a_skill_with_the_same_id_and_different_files_clashes(client, home) -> N
     )
     assert dropped.status_code == 200
     assert (home / "drafts" / DRAFT / "skills/lead/lint/SKILL.md").read_text() == "mine"
-    assert agent(dropped.json()["family"]["agents"], "lead")["skills"] == [
+    assert agent(dropped.json()["family"]["agents"], "lead").get("skills", []) == [
         {"id": "lint"}
     ]
 
@@ -198,7 +198,7 @@ def test_a_clashing_skill_can_be_kept_under_another_id(client, home) -> None:
     base = home / "drafts" / DRAFT / "skills" / "lead"
     assert (base / "lint" / "SKILL.md").read_text() == "mine"
     assert (base / "lint-2" / "SKILL.md").read_text() == "theirs"
-    assert agent(ok.json()["family"]["agents"], "lead")["skills"] == [
+    assert agent(ok.json()["family"]["agents"], "lead").get("skills", []) == [
         {"id": "lint"},
         {"id": "lint-2"},
     ]
@@ -248,7 +248,7 @@ def test_the_same_skill_combines_its_environment_names(client, home) -> None:
         },
     )
     assert r.status_code == 200, r.text
-    skills = agent(r.json()["family"]["agents"], "lead")["skills"]
+    skills = agent(r.json()["family"]["agents"], "lead").get("skills", [])
     assert skills == [{"id": "lint", "env": ["A", "B", "C"]}]
 
 
@@ -356,6 +356,7 @@ def test_agents_with_different_ids_can_be_merged(client, home) -> None:
         {
             "id": "sub",
             "name": "sub",
+            "description": "A sub-agent.",
             "mcps": [],
             "skills": [],
             "sub-agents": [],

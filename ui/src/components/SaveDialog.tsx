@@ -16,8 +16,10 @@ export default function SaveDialog({ name, editing, onClose }: { name: string; e
   const draft = useStore((s) => s.draft);
   const showIssues = useStore((s) => s.showIssues);
   const { run, go } = useRun();
-  const [bump, setBump] = useState<Bump>("patch");
-  const [started, setStarted] = useState(!editing); // a first save has nothing to choose
+  // An edit of a saved family goes up by what is chosen (a patch to start with). A first save keeps
+  // the version it has (null) unless the person chooses to raise it.
+  const [bump, setBump] = useState<Bump | null>(editing ? "patch" : null);
+  const [started, setStarted] = useState(false);
   const [result, setResult] = useState<Saved | null>(null);
 
   useEffect(() => {
@@ -40,8 +42,11 @@ export default function SaveDialog({ name, editing, onClose }: { name: string; e
         <h3>{result ? "Saved" : "Save family"}</h3>
         {!started ? (
           <>
-            <p>This family was saved before. If you changed anything, its version goes up.</p>
+            <p>{editing
+              ? "This family was saved before. If you changed anything, its version goes up."
+              : `This is a new family here, so it is saved as version ${draft?.familyVersion}. Raise the version if you want to.`}</p>
             <div className="seg" style={{ marginBottom: 20 }}>
+              {!editing && <button className={bump === null ? "on" : ""} onClick={() => setBump(null)}>keep {draft?.familyVersion}</button>}
               {(["patch", "minor", "major"] as const).map((b) => (
                 <button key={b} className={bump === b ? "on" : ""} onClick={() => setBump(b)}>{b}</button>
               ))}

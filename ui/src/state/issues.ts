@@ -34,6 +34,7 @@ const FIELD: Record<string, string> = {
   transport: "Transport", command: "Command", args: "Arguments", url: "URL", folder: "Folder",
   serverEnv: "Server environment variable", clientHeaders: "Client header", disabledTools: "Disabled tools",
   toolAliases: "Tool aliases", env: "Environment variable", action: "Command", cwd: "Folder", event: "Event",
+  oauth: "Sign-in", headersHelper: "Headers command",
 };
 
 /** Where an issue is, in words: "Reviewer › MCP files › Server environment variable FILES_ROOT". */

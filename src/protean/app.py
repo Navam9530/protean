@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import uvicorn
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 
 from protean import config
@@ -18,12 +18,12 @@ from protean.core.errors import install_error_handlers
 from protean.core.logger import setup_logging
 from protean.core.security import install_local_guard
 from protean.core.storage import ensure_workspace
-from protean.modules.auth import login
 from protean.modules.auth.router import router as auth_router
 from protean.modules.drafts.router import router as drafts_router
 from protean.modules.families.router import router as families_router
 from protean.modules.imports.router import router as imports_router
 from protean.modules.marketplace.router import router as marketplace_router
+from protean.modules.oauth.router import router as oauth_router
 from protean.modules.picks.router import router as picks_router
 from protean.modules.profile.router import router as profile_router
 from protean.modules.publish.router import router as publish_router
@@ -42,7 +42,6 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
             0.5, webbrowser.open, args=[f"http://localhost:{config.PORT}"]
         ).start()
     yield
-    await login.cancel()  # stop a login that is still polling GitHub
     await network.close()
 
 
@@ -73,10 +72,27 @@ def create_app() -> FastAPI:
     api.include_router(publish_router)
     api.include_router(reveal_router)
     api.include_router(picks_router)
+    api.include_router(oauth_router)
     app.include_router(api)
 
     if (WEB_DIST / "index.html").exists():  # built UI shipped inside the package
         app.mount("/", StaticFiles(directory=WEB_DIST, html=True), name="ui")
+
+        @app.middleware("http")
+        async def ui_caching(request: Request, call_next):
+            """index.html is not named by its content, so a browser must ask again each time (a 304
+            when it is unchanged); without a rule it keeps a copy for a guessed time and keeps
+            loading the old build. The files in assets/ are named by their content: keep them."""
+            response = await call_next(request)
+            path = request.url.path
+            if response.status_code < 400 and not path.startswith("/api"):
+                response.headers["Cache-Control"] = (
+                    "public, max-age=31536000, immutable"
+                    if path.startswith("/assets/")
+                    else "no-cache"
+                )
+            return response
+
     return app
 
 

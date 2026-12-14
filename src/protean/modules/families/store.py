@@ -11,6 +11,7 @@ from protean.family.card import card_fields
 from protean.family.folder import read_prompts
 from protean.family.validation.collect import collect
 from protean.modules.families.schemas import FamilyOut, FamilySummary
+from protean.runtime import oauth
 
 
 def list_families() -> list[FamilySummary]:
@@ -51,4 +52,5 @@ def delete(name: str) -> None:
     same name is left alone (it becomes a family that has never been saved)."""
     shutil.rmtree(config.FAMILIES_DIR / name, ignore_errors=True)
     values.delete("family", name)
+    oauth.forget("family", name)
     published.forget(name)

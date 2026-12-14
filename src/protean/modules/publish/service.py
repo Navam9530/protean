@@ -46,15 +46,26 @@ async def publish(name: str, req: PublishRequest) -> AsyncGenerator[Event]:
         if repo is None:
             repo = await repos.create_repo(repo_name, req.description or "")
             note = "created"
-        elif config.PROTEAN_TOPIC not in repo.get("topics", []):
-            raise AppError(
-                409,
-                NOT_PROTEAN_REPO,
-                f"The repository {owner}/{repo_name} was not created by Protean, so "
-                "Protean will not change it. If you made it yourself and want Protean to "
-                f"update it, add the topic “{config.PROTEAN_TOPIC}” to it on GitHub.",
-            )
         else:
+            if config.PROTEAN_TOPIC not in repo.get("topics", []):
+                # Made by another tool or by hand: the person chose to publish here, and the topic
+                # is put back at the end. But a publish replaces the repo's files with the family's,
+                # so only a family repo (one with a family.json) is taken over, not an unrelated
+                # repository that happens to have this name.
+                _, tree = await repos.head(
+                    owner, repo_name, repo["default_branch"], fresh=False
+                )
+                at_root = {
+                    e["path"] for e in await repos.root_entries(owner, repo_name, tree)
+                }
+                if "family.json" not in at_root:
+                    raise AppError(
+                        409,
+                        NOT_PROTEAN_REPO,
+                        f"The repository {owner}/{repo_name} is not a family repository (it has "
+                        "files but no family.json), so Protean will not replace them. Publish to "
+                        "a repository of its own, or add a family.json to this one.",
+                    )
             note = "found"
             if req.description is not None:
                 await repos.set_description(owner, repo_name, req.description)
@@ -66,7 +77,7 @@ async def publish(name: str, req: PublishRequest) -> AsyncGenerator[Event]:
             raise AppError(
                 409,
                 CONFLICT,
-                f"The repository already has a tag {tag} that Protean did not publish. "
+                f"Version {family.family_version} already exists in the repository (tag {tag}). "
                 "Change the family version and save, then publish again.",
             )
         yield "stage", {"id": "repo", "state": "done", "note": note}

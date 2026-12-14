@@ -3,7 +3,7 @@
 import os
 import socket
 
-import httpx
+import httpx2
 
 from protean import config
 
@@ -15,9 +15,9 @@ def _ports() -> range:
 def is_protean(port: int) -> bool:
     """True if a Protean server answers on this port."""
     try:
-        reply = httpx.get(f"http://127.0.0.1:{port}{config.PING_URL}", timeout=0.5)
+        reply = httpx2.get(f"http://127.0.0.1:{port}{config.PING_URL}", timeout=0.5)
         return reply.json() == config.PING_RESPONSE
-    except httpx.HTTPError, ValueError:
+    except httpx2.HTTPError, ValueError:
         return False
 
 
