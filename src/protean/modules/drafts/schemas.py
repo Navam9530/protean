@@ -14,7 +14,7 @@ from protean.core.patterns import (
 from protean.core.schemas import CamelModel
 from protean.family.card import CardFields
 from protean.family.issue import Issue
-from protean.family.values import Secrets
+from protean.family.values import Secrets, Stored
 from protean.family.version import Bump
 
 
@@ -56,8 +56,10 @@ class DraftEdit(DraftDoc):
     has changed since (another tab), the save is refused instead of overwriting it."""
 
     base_updated_at: int | None = None
-    # The values of MCP headers and env vars. Given: the keys folder is made to match it. Left
-    # out: it is left as it is.
+    # The values the editor knows (typed, or asked for with the eye button), of MCP headers and
+    # env vars, skill and hook env vars. A name given with a value is set, one given empty is
+    # cleared, one not given keeps what is stored. A name family.json no longer lists loses its
+    # value either way.
     secrets: Secrets | None = None
 
 
@@ -85,7 +87,9 @@ class PromptSections(CamelModel):
 class DraftOut(DraftDoc):
     name: str
     updated_at: int  # send it back as `baseUpdatedAt` with the next autosave
-    secrets: Secrets = Field(default_factory=Secrets)
+    stored: Stored = Field(
+        default_factory=Stored
+    )  # which names have a value; the values are asked for one entry at a time
     issues: list[Issue] = Field(
         default_factory=list
     )  # what is wrong, or worth fixing, and where

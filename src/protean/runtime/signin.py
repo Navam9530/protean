@@ -63,13 +63,14 @@ Note: Actual OAuth Flow starts from Step 12.
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator, Callable
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from pydantic import AnyUrl
 
 from protean import config
+from protean.core import loopback
 from protean.core.errors import (
     BUSY,
     INVALID_REQUEST,
@@ -88,83 +89,6 @@ from protean.runtime.failure import Failure
 log = logging.getLogger(__name__)
 
 _open: dict[oauth.Key, oauth.Session] = {}  # the sign-ins being done now
-
-PAGE = (
-    "<!doctype html><meta charset=utf-8><title>Protean</title>"
-    "<body style='font:16px system-ui;margin:3em'>"
-    "<p><b>{title}</b></p><p>{text}</p></body>"
-)
-LOCAL_NAMES = ("localhost", "127.0.0.1", "[::1]")
-
-
-def _reply(status: str, title: str, text: str) -> bytes:
-    body = PAGE.format(title=title, text=text).encode()
-    head = (
-        f"HTTP/1.1 {status}\r\ncontent-type: text/html; charset=utf-8\r\n"
-        f"content-length: {len(body)}\r\ncache-control: no-store\r\n"
-        "referrer-policy: no-referrer\r\nconnection: close\r\n\r\n"
-    )
-    return head.encode() + body
-
-
-async def _listen(
-    port: int | None, deliver: Callable[[dict[str, str]], None]
-) -> tuple[asyncio.Server, int]:
-    """Listen on this machine only, for the one thing the browser comes back with. Anything else
-    (another path, another method, a name for this machine that is not its own) is turned away."""
-
-    async def answer(
-        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
-        try:
-            head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
-            lines = head.decode("latin-1").split("\r\n")
-            method, target, _ = lines[0].split(" ", 2)
-            host = next(
-                (
-                    ln.split(":", 1)[1].strip()
-                    for ln in lines[1:]
-                    if ln.lower().startswith("host:")
-                ),
-                "",
-            )
-            parts = urlsplit(target)
-            if host not in {f"{name}:{bound}" for name in LOCAL_NAMES}:
-                out = _reply("421 Misdirected Request", "Not for this address", "")
-            elif method != "GET" or parts.path != config.OAUTH_CALLBACK_PATH:
-                out = _reply("404 Not Found", "Nothing here", "")
-            else:
-                # Step 13: the browser is back; `oauth._callback` checks state and iss
-                deliver(dict(parse_qsl(parts.query)))
-                out = _reply(
-                    "200 OK",
-                    "You can close this tab.",
-                    "Go back to Protean: it carries on from here.",
-                )
-            writer.write(out)
-            await writer.drain()
-        except (
-            OSError,
-            ValueError,
-            asyncio.IncompleteReadError,
-            asyncio.LimitOverrunError,
-            TimeoutError,
-        ):
-            pass  # not a browser, or one that went away: nothing to answer
-        finally:
-            writer.close()
-
-    bound = 0
-    try:
-        server = await asyncio.start_server(answer, "127.0.0.1", port or 0)
-    except OSError:
-        raise AppError(
-            409,
-            BUSY,
-            f"Port {port} is in use. Free it, or choose another callback port.",
-        ) from None
-    bound = server.sockets[0].getsockname()[1]
-    return server, bound
 
 
 def going(key: oauth.Key) -> bool:
@@ -281,13 +205,17 @@ async def _listen_for(
     """Listen at the port the entry fixes, else the one the client was registered with if it is
     free, else any."""
     if t.oauth.callback_port:
-        return await _listen(t.oauth.callback_port, session.deliver)
+        return await loopback.listen(
+            config.OAUTH_CALLBACK_PATH, t.oauth.callback_port, session.deliver
+        )
     if port := _registered_port(t):
         try:
-            return await _listen(port, session.deliver)
+            return await loopback.listen(
+                config.OAUTH_CALLBACK_PATH, port, session.deliver
+            )
         except AppError:
             pass  # taken now: a server that wants this one will say so
-    return await _listen(None, session.deliver)
+    return await loopback.listen(config.OAUTH_CALLBACK_PATH, None, session.deliver)
 
 
 async def _headers(

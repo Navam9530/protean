@@ -42,7 +42,7 @@ def read(name: str) -> FamilyOut:
         name=name,
         family=family,
         prompts=prompts,
-        secrets=values.read("family", name),
+        stored=values.stored("family", name),
         issues=collect(folder, family, prompts, "family", name),
     )
 

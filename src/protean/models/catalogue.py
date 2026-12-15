@@ -1,0 +1,82 @@
+"""The models each provider offers, and what is known about them: catalogue.json, shipped with Protean.
+
+It is built by scripts/update_catalogue.py from models.dev, and then looked over and corrected by
+hand (see the script), so it is only as good as that review. It lists chat models, newest first.
+A model name that is not in it is not an error: it is a name nothing is known about, so nothing can
+be checked.
+
+    {"anthropic": {"name": "Anthropic", "models": {"claude-fable-5-2": {
+        "name": "Claude Fable 5.2", "tools": true, "reasoning": true,
+        "modalities": {"input": ["text", "image", "pdf"], "output": ["text"]},
+        "limit": {"context": 1000000, "output": 128000},
+        "cost": {"input": 8, "output": 40, "cacheRead": 0.2, "cacheWrite": 10},
+        "released": "2026-11-09"}}}}
+
+`limit` is in tokens (`input` only where a model has a limit of its own for it), `cost` in US dollars
+per million tokens (the base price: no long-context tiers), `deprecated` is there only when true.
+"""
+
+from functools import cache
+from importlib.resources import files
+
+from pydantic import RootModel
+
+from protean.models.schemas import Strict
+
+
+class Modalities(Strict):
+    input: list[str]  # text, image, pdf, audio, video
+    output: list[str]
+
+
+class Limit(Strict):
+    context: int
+    input: int | None = None
+    output: int
+
+
+class Cost(Strict):
+    input: float | None = None
+    output: float | None = None
+    cache_read: float | None = None
+    cache_write: float | None = None
+
+
+class Model(Strict):
+    name: str
+    tools: bool  # it can call tools
+    reasoning: bool
+    modalities: Modalities
+    limit: Limit
+    cost: Cost | None = None
+    released: str | None = None
+    deprecated: bool = False
+
+
+class Provider(Strict):
+    name: str
+    models: dict[str, Model]
+
+
+class Catalogue(RootModel[dict[str, Provider]]):
+    """The providers by id, each with its models by the name an API takes."""
+
+
+@cache
+def load() -> Catalogue:
+    text = (files("protean") / "catalogue.json").read_text(encoding="utf-8")
+    return Catalogue.model_validate_json(text)
+
+
+def find(provider: str, model: str) -> Model | None:
+    """What is known about a model, or None for a name the catalogue does not list."""
+    found = load().root.get(provider)
+    return found.models.get(model) if found else None
+
+
+def suggestions(provider: str) -> list[tuple[str, Model]]:
+    """The models worth offering for a provider, newest first: not the deprecated ones."""
+    found = load().root.get(provider)
+    if not found:
+        return []
+    return [(mid, m) for mid, m in found.models.items() if not m.deprecated]

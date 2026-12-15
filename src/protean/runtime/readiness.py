@@ -83,6 +83,42 @@ def _seen(probed: mcp.Probed, seconds: float) -> str:
     )
 
 
+async def reach(
+    scope: values.Scope,
+    folder: Path,
+    name: str,
+    agent_id: str,
+    server: McpEntry,
+    given: values.McpValues,
+    more: list[str],
+) -> mcp.Probed:
+    """Start (or reach) one server with its values, as it would run, and ask it. `folder` is the
+    draft's or the saved family's. What is found out on the way that must not show (headers,
+    tokens) is added to `more`. Raises `Failure`."""
+    from protean.runtime import mcp
+
+    env = {
+        n: given.server_env[n] for n in server.server_env or [] if n in given.server_env
+    }
+    for var, value in env.items():
+        if "\0" in value:
+            raise Failure("serverEnv", f"The value of {var} contains a NUL character.")
+    where = folder / "mcps" / agent_id / server.cwd if server.cwd else folder
+    headers = await headers_of.assemble(server, given, folder)
+    more += [v for v in headers.values() if len(v) >= 4]
+    auth = None
+    signing = oauth.target(scope, name, agent_id, server, given)
+    if signing and not headers_of.has_authorization(headers):
+        auth = oauth.auth_for(signing)
+        more += oauth.secrets_of(signing)
+    return await mcp.probe(server, where, child_env(env), headers, auth)
+
+
+def masker(secrets: values.Secrets, more: list[str]) -> Callable[[str], str]:
+    """Hides every value the family keeps, and what was found out on the way, in a message."""
+    return _hider(sorted([*_every_value(secrets), *more], key=len, reverse=True))
+
+
 async def _server(
     draft: Path,
     name: str,
@@ -114,25 +150,9 @@ async def _server(
         )
         return message
 
-    env = {
-        n: given.server_env[n] for n in server.server_env or [] if n in given.server_env
-    }
     started = time.monotonic()
     try:
-        for var, value in env.items():
-            if "\0" in value:
-                raise Failure(
-                    "serverEnv", f"The value of {var} contains a NUL character."
-                )
-        folder = draft / "mcps" / agent_id / server.cwd if server.cwd else draft
-        headers = await headers_of.assemble(server, given, draft)
-        more += [v for v in headers.values() if len(v) >= 4]
-        auth = None
-        signing = oauth.target("draft", name, agent_id, server, given)
-        if signing and not headers_of.has_authorization(headers):
-            auth = oauth.auth_for(signing)
-            more += oauth.secrets_of(signing)
-        probed = await mcp.probe(server, folder, child_env(env), headers, auth)
+        probed = await reach("draft", draft, name, agent_id, server, given, more)
     except Failure as failed:
         message = add("error", failed.field, failed.message)
         return {**where, "state": "error", "message": message}, issues, warnings

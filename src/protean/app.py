@@ -23,11 +23,14 @@ from protean.modules.drafts.router import router as drafts_router
 from protean.modules.families.router import router as families_router
 from protean.modules.imports.router import router as imports_router
 from protean.modules.marketplace.router import router as marketplace_router
+from protean.modules.mcptools.router import router as mcptools_router
+from protean.modules.models.router import router as models_router
 from protean.modules.oauth.router import router as oauth_router
 from protean.modules.picks.router import router as picks_router
 from protean.modules.profile.router import router as profile_router
 from protean.modules.publish.router import router as publish_router
 from protean.modules.reveal.router import router as reveal_router
+from protean.modules.values.router import router as values_router
 
 log = logging.getLogger(__name__)
 
@@ -73,6 +76,9 @@ def create_app() -> FastAPI:
     api.include_router(reveal_router)
     api.include_router(picks_router)
     api.include_router(oauth_router)
+    api.include_router(mcptools_router)
+    api.include_router(values_router)
+    api.include_router(models_router)
     app.include_router(api)
 
     if (WEB_DIST / "index.html").exists():  # built UI shipped inside the package

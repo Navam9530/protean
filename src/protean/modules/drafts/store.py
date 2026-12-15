@@ -98,7 +98,7 @@ def read(name: str) -> DraftOut:
         name=name,
         family=family,
         prompts=prompts,
-        secrets=values.read("draft", name),
+        stored=values.stored("draft", name),
         updated_at=_updated_at(folder),
         issues=collect(folder, family, prompts, "draft", name),
     )
@@ -184,8 +184,9 @@ def write(name: str, doc: DraftEdit) -> int:
         )
     safety.check_draft(folder, doc.family, doc.prompts)
     updated = write_files(folder, doc)
-    if doc.secrets is not None:
-        values.write("draft", name, doc.family, doc.secrets)
+    # Values follow the names family.json lists, whether or not the editor sent any: a name that
+    # is gone loses its value, one the editor did not send keeps it.
+    values.write("draft", name, doc.family, doc.secrets or values.Secrets())
     oauth.prune(
         "draft", name, doc.family
     )  # a sign-in no entry can use any more is removed

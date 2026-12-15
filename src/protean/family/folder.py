@@ -68,6 +68,18 @@ def agent_dicts(family: dict[str, Any]) -> Iterator[dict[str, Any]]:
             stack += agent.get("sub-agents") or []
 
 
+def find_mcp(
+    family: dict[str, Any], agent_id: str, mcp_id: str
+) -> dict[str, Any] | None:
+    """The family.json entry of an agent's MCP server, as it is written."""
+    for agent in agent_dicts(family):
+        if agent.get("id") == agent_id:
+            for each in agent.get("mcps") or []:
+                if isinstance(each, dict) and each.get("id") == mcp_id:
+                    return each
+    return None
+
+
 def item_dirs(family: dict[str, Any]) -> list[Path]:
     """The folders, relative to the family folder, that family.json lists: a skill's, and the
     `cwd` of a harness-managed MCP server and of a hook (several may share one). `family` may be

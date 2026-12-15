@@ -4,9 +4,12 @@ Stored as a plain dict with only what cannot be derived:
   source        None until the user chooses, then "hostname" or "github"
   github_login  set while source == "github"
   avatar_url    set while source == "github"
+  openai_host_id  made when the first ChatGPT sign-in starts: an id of this installation, kept
+                whoever is signed in (see `openai_host_id`)
 The hostname owner is not stored; it is read from the OS whenever needed.
 """
 
+import uuid
 from typing import Literal
 
 from protean import config
@@ -38,6 +41,15 @@ def _load() -> dict:
     return _cache
 
 
+# What stays in the profile whoever is signed in: it is about this installation, not about the user.
+_KEPT = ("openai_host_id",)
+
+
+def _kept() -> dict:
+    stored = _load()
+    return {k: stored[k] for k in _KEPT if k in stored}
+
+
 def _save(profile: dict) -> None:
     global _cache
     write_json_atomic(config.PROFILE_FILE, profile)
@@ -59,17 +71,43 @@ def skip_github() -> Profile:
     """First-run choice: use the OS hostname as the owner."""
     if is_github():
         raise AppError(409, ALREADY_SIGNED_IN, "Already signed in with GitHub.")
-    _save({"source": "hostname"})
+    _save({"source": "hostname", **_kept()})
     return get()
 
 
 def set_github(login: str, avatar_url: str | None) -> Profile:
-    _save({"source": "github", "github_login": login, "avatar_url": avatar_url})
+    _save(
+        {
+            "source": "github",
+            "github_login": login,
+            "avatar_url": avatar_url,
+            **_kept(),
+        }
+    )
     return get()
 
 
 def clear_github() -> Profile:
     """Logout: back to the local profile. Existing families keep their ids."""
     if is_github():
-        _save({"source": "hostname"})
+        _save({"source": "hostname", **_kept()})
     return get()
+
+
+def openai_host_id() -> str:
+    """The id of this installation that OpenAI is told at every ChatGPT sign-in, as `urn:uuid:<id>`.
+
+    It is made the first time a sign-in starts, not before, and then kept: signing out of ChatGPT
+    does not remove it (the next sign-in is from the same installation), and neither does signing in
+    or out of GitHub. A value that is not a UUID (someone edited the file) is replaced."""
+    stored = _load()
+    current = stored.get("openai_host_id")
+    if isinstance(current, str):
+        try:
+            if str(uuid.UUID(current)) == current:
+                return current
+        except ValueError:
+            pass
+    made = str(uuid.uuid4())
+    _save({**stored, "openai_host_id": made})
+    return made

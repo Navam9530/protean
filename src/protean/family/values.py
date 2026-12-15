@@ -19,6 +19,12 @@ left in it. Both modules read, change and write this file with no `await` betwee
 loop, so their writes never interleave, and each leaves the other's part of `oauth` alone.
 `fork`, `promote` and `delete` carry the whole file because they act on the whole folder.
 
+Values do not travel in the answers of the API, except one entry at a time and only when asked
+(`entry_mcp`, `entry_env`: the editor's eye button). What a draft or a family answers with is
+`stored`: which names have a value. What the editor sends back is the values it knows (typed or
+revealed): `write` applies them to what is stored, so a value nobody touched is never sent and
+never lost.
+
 A draft and the saved family of the same name each have their own values, so editing a draft
 never changes what the saved family uses. Opening a saved family for editing copies its values
 into the draft (`fork`); saving the draft replaces the family's values with the draft's
@@ -47,12 +53,30 @@ class McpValues(CamelModel):
 
 
 class Secrets(CamelModel):
-    """Every value of a family: by agent id, then MCP id, skill id or hook id. A skill's or
-    hook's values are its environment variables, name -> value."""
+    """Values, by agent id, then MCP id, skill id or hook id. A skill's or hook's values are its
+    environment variables, name -> value. It is what the editor sends (see `write` for what it
+    means) and what `read` gives the code that runs the family; it is never an answer of the API."""
 
     mcps: dict[str, dict[str, McpValues]] = Field(default_factory=dict)
     skills: dict[str, dict[str, dict[str, str]]] = Field(default_factory=dict)
     hooks: dict[str, dict[str, dict[str, str]]] = Field(default_factory=dict)
+
+
+class StoredMcp(CamelModel):
+    """The names of one MCP server that have a value, and whether its OAuth client has a secret."""
+
+    client_headers: list[str] = Field(default_factory=list)
+    server_env: list[str] = Field(default_factory=list)
+    oauth_client_secret: bool = False
+
+
+class Stored(CamelModel):
+    """Which names have a value, never the values: what a draft or a family answers with, so that
+    the editor can show a value as set (and flag a missing one) without holding it."""
+
+    mcps: dict[str, dict[str, StoredMcp]] = Field(default_factory=dict)
+    skills: dict[str, dict[str, list[str]]] = Field(default_factory=dict)
+    hooks: dict[str, dict[str, list[str]]] = Field(default_factory=dict)
 
 
 Scope = Literal["draft", "family"]
@@ -112,61 +136,131 @@ def listed(family: dict) -> tuple[McpNames, SkillNames, HookNames]:
     return mcps, skills, hooks
 
 
+def _mcp_values(data: dict) -> McpValues:
+    """What an MCP server's file holds, as values: of `oauth`, only the client secret (a sign-in is
+    never returned)."""
+    block = data.get(SIGN_IN)
+    secret = block.get(CLIENT_SECRET) if isinstance(block, dict) else None
+    return McpValues.model_validate(
+        {
+            "clientHeaders": data.get("clientHeaders") or {},
+            "serverEnv": data.get("serverEnv") or {},
+            "oauthClientSecret": secret,
+        }
+    )
+
+
+def _env_values(data: dict) -> dict[str, str]:
+    return {k: v for k, v in data.items() if isinstance(v, str)}
+
+
 def read(scope: Scope, name: str) -> Secrets:
+    """Every value stored, for the code that runs the family. Not for an answer of the API: that is
+    `stored` (the names), `entry_mcp` and `entry_env` (one entry's values, when asked)."""
     out = Secrets()
     root = folder(scope, name)
     for path in sorted((root / "mcps").glob("*/*.json")):
-        data = read_json(path) or {}
-        block = data.get(SIGN_IN)
-        secret = block.get(CLIENT_SECRET) if isinstance(block, dict) else None
-        out.mcps.setdefault(path.parent.name, {})[path.stem] = McpValues.model_validate(
-            {  # what McpValues has: of `oauth`, only the secret (the sign-in is never returned)
-                "clientHeaders": data.get("clientHeaders") or {},
-                "serverEnv": data.get("serverEnv") or {},
-                "oauthClientSecret": secret,
-            }
+        out.mcps.setdefault(path.parent.name, {})[path.stem] = _mcp_values(
+            read_json(path) or {}
         )
     for path in sorted((root / "skills").glob("*/*.json")):
-        data = read_json(path) or {}
-        out.skills.setdefault(path.parent.name, {})[path.stem] = {
-            k: v for k, v in data.items() if isinstance(v, str)
-        }
+        out.skills.setdefault(path.parent.name, {})[path.stem] = _env_values(
+            read_json(path) or {}
+        )
     for path in sorted((root / "hooks").glob("*/*.json")):
-        data = read_json(path) or {}
-        out.hooks.setdefault(path.parent.name, {})[path.stem] = {
-            k: v for k, v in data.items() if isinstance(v, str)
-        }
+        out.hooks.setdefault(path.parent.name, {})[path.stem] = _env_values(
+            read_json(path) or {}
+        )
     return out
 
 
-def _given(values: dict[str, str], names: list[str]) -> dict[str, str]:
-    """The values for `names`; one that is empty counts as not set."""
-    return {n: values[n] for n in names if values.get(n)}
+def stored(scope: Scope, name: str) -> Stored:
+    """Which names have a value, for what a draft or a family answers with. An entry with no value
+    is left out."""
+    out = Stored()
+    have = read(scope, name)
+    for agent_id, entries in have.mcps.items():
+        for mcp_id, v in entries.items():
+            names = StoredMcp(
+                client_headers=[n for n, x in v.client_headers.items() if x],
+                server_env=[n for n, x in v.server_env.items() if x],
+                oauth_client_secret=bool(v.oauth_client_secret),
+            )
+            if names.client_headers or names.server_env or names.oauth_client_secret:
+                out.mcps.setdefault(agent_id, {})[mcp_id] = names
+    for agent_id, entries in have.skills.items():
+        for skill_id, env in entries.items():
+            if names_ := [n for n, x in env.items() if x]:
+                out.skills.setdefault(agent_id, {})[skill_id] = names_
+    for agent_id, entries in have.hooks.items():
+        for hook_id, env in entries.items():
+            if names_ := [n for n, x in env.items() if x]:
+                out.hooks.setdefault(agent_id, {})[hook_id] = names_
+    return out
+
+
+def entry_mcp(scope: Scope, name: str, agent_id: str, mcp_id: str) -> McpValues:
+    """The values of one MCP server: what the editor's eye button asks for. The ids are checked
+    by the caller, so they cannot name a place outside the keys folder."""
+    path = folder(scope, name) / "mcps" / agent_id / f"{mcp_id}.json"
+    return _mcp_values(read_json(path) or {})
+
+
+def entry_env(
+    scope: Scope,
+    name: str,
+    kind: Literal["skills", "hooks"],
+    agent_id: str,
+    item_id: str,
+) -> dict[str, str]:
+    """The environment values of one skill or hook (the ids are checked by the caller)."""
+    path = folder(scope, name) / kind / agent_id / f"{item_id}.json"
+    return _env_values(read_json(path) or {})
+
+
+def _merged(
+    old: dict[str, str], given: dict[str, str], names: list[str]
+) -> dict[str, str]:
+    """The values `names` have once `given` is applied to `old`: a name given with a value is set,
+    one given empty is cleared, one not given keeps its value. A name not listed has none."""
+    now = {n: given[n] if n in given else old.get(n, "") for n in names}
+    return {n: v for n, v in now.items() if v}
 
 
 def write(scope: Scope, name: str, family: dict, secrets: Secrets) -> None:
-    """Make the keys folder match `secrets`, for the names `family` lists. Files of removed MCPs,
-    skills, hooks and names are deleted."""
+    """Apply `secrets` to the keys folder, for the names `family` lists: a name given with a value
+    is set, one given empty is cleared, one not given keeps what is stored (the editor sends only
+    the values it knows). Files of removed MCPs, skills, hooks and names are deleted."""
     root = folder(scope, name)
+    have = read(scope, name)
     wanted: dict[Path, dict] = {}
     mcps, skills, hooks = listed(family)
     for (agent_id, mcp_id), (headers, env, client) in mcps.items():
+        old = have.mcps.get(agent_id, {}).get(mcp_id, McpValues())
         given = secrets.mcps.get(agent_id, {}).get(mcp_id, McpValues())
         data: dict = {}
-        if sent := _given(given.client_headers, headers):
+        if sent := _merged(old.client_headers, given.client_headers, headers):
             data["clientHeaders"] = sent
-        if set_in := _given(given.server_env, env):
+        if set_in := _merged(old.server_env, given.server_env, env):
             data["serverEnv"] = set_in
-        if client and given.oauth_client_secret:
-            data[SIGN_IN] = {CLIENT_SECRET: given.oauth_client_secret}
+        secret = (
+            old.oauth_client_secret
+            if given.oauth_client_secret is None
+            else given.oauth_client_secret
+        )
+        if client and secret:
+            data[SIGN_IN] = {CLIENT_SECRET: secret}
         if data:
             wanted[root / "mcps" / agent_id / f"{mcp_id}.json"] = data
     for (agent_id, skill_id), env in skills.items():
-        data = _given(secrets.skills.get(agent_id, {}).get(skill_id, {}), env)
-        if data:
+        old_env = have.skills.get(agent_id, {}).get(skill_id, {})
+        given_env = secrets.skills.get(agent_id, {}).get(skill_id, {})
+        if data := _merged(old_env, given_env, env):
             wanted[root / "skills" / agent_id / f"{skill_id}.json"] = data
     for (agent_id, hook_id), env in hooks.items():
-        if data := _given(secrets.hooks.get(agent_id, {}).get(hook_id, {}), env):
+        old_env = have.hooks.get(agent_id, {}).get(hook_id, {})
+        given_env = secrets.hooks.get(agent_id, {}).get(hook_id, {})
+        if data := _merged(old_env, given_env, env):
             wanted[root / "hooks" / agent_id / f"{hook_id}.json"] = data
     for path in root.glob("mcps/*/*.json"):  # a sign-in stays, whatever the values say
         kept = (read_json(path) or {}).get(SIGN_IN)

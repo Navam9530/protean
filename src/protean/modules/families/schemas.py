@@ -7,7 +7,7 @@ from pydantic import Field
 from protean.core.schemas import CamelModel
 from protean.family.card import CardFields
 from protean.family.issue import Issue
-from protean.family.values import Secrets
+from protean.family.values import Stored
 
 
 class FamilySummary(CardFields):
@@ -23,5 +23,7 @@ class FamilyOut(CamelModel):
     name: str
     family: dict[str, Any]
     prompts: dict[str, str]
-    secrets: Secrets = Field(default_factory=Secrets)
+    stored: Stored = Field(
+        default_factory=Stored
+    )  # which names have a value, never the values
     issues: list[Issue] = Field(default_factory=list)

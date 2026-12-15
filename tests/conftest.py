@@ -1,6 +1,8 @@
 import os
 import shutil
 import tempfile
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -9,7 +11,9 @@ os.environ["PROTEAN_HOME"] = tempfile.mkdtemp(prefix="protean-test-")
 os.environ["PROTEAN_NO_BROWSER"] = "1"
 
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
+from helpers import free_port
 
 from protean import config
 from protean.app import create_app
@@ -30,3 +34,21 @@ def home(monkeypatch: pytest.MonkeyPatch) -> Path:
 def client(home: Path) -> Iterator[TestClient]:
     with TestClient(create_app(), base_url="http://localhost") as c:
         yield c
+
+
+@pytest.fixture
+def live(home: Path) -> Iterator[str]:
+    """The app on a real port, for a stream that must be read while it goes on (a sign-in)."""
+    port = free_port()
+    server = uvicorn.Server(
+        uvicorn.Config(create_app(), host="127.0.0.1", port=port, log_level="warning")
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        assert time.monotonic() < deadline, "the app did not start"
+        time.sleep(0.02)
+    yield f"http://127.0.0.1:{port}"
+    server.should_exit = True
+    thread.join(10)

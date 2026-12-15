@@ -4,6 +4,7 @@
     family        what a family is: model, folder layout, validation, values
     identity      who the user is on this machine: profile and GitHub token
     integrations  the GitHub API
+    models        what Protean knows of the model providers: the user's keys and sign-ins, and the catalogue
     runtime       starting a family's programs: their environment, processes, hook commands and
                   MCP servers, signing in to them, and checking that they work
     modules       the HTTP features; each uses the layers below and never another module
@@ -22,8 +23,9 @@ BELOW = {
     "family": {"core"},
     "identity": {"core"},
     "integrations": {"core", "identity"},
-    "runtime": {"core", "family", "identity", "integrations"},
-    "modules": {"core", "family", "identity", "integrations", "runtime"},
+    "models": {"core", "identity", "integrations"},
+    "runtime": {"core", "family", "identity", "integrations", "models"},
+    "modules": {"core", "family", "identity", "integrations", "models", "runtime"},
 }
 
 

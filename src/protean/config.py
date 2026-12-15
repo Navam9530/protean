@@ -20,6 +20,7 @@ KEYS_DIR = HOME / "keys"
 PROFILE_FILE = HOME / "profile.json"
 PUBLISHED_FILE = HOME / "published.json"  # what was last published, by family name
 GITHUB_TOKEN_FILE = KEYS_DIR / "github.json"
+MODELS_FILE = KEYS_DIR / "models.json"  # the keys and sign-ins of the model providers
 LOG_DIR = HOME / "logs"
 LOG_FILE = LOG_DIR / "protean.log"
 LOG_MAX_BYTES = 5_000_000  # 5 MB
@@ -81,4 +82,12 @@ OAUTH_CALLBACK_PATH = (
 OAUTH_SIGNIN_TIMEOUT = 300  # seconds a person has to finish signing in, in the browser
 HEADERS_HELPER_TIMEOUT = (
     10  # seconds a headersHelper command gets (Claude Code's limit)
+)
+
+# Signing in with ChatGPT (an OpenAI account's plan instead of an API key).
+CHATGPT_APP_NAME = "Protean"  # what OpenAI is told the app is called: its terms ask for the app's own name
+OPENAI_REFRESH_MARGIN = 300  # seconds: a ChatGPT access token that ends sooner than this is renewed before it is used
+OPENAI_TIMEOUT = 15  # seconds a call to OpenAI's sign-in server gets
+OPENAI_REVOKE_TIMEOUT = (
+    5  # seconds signing out waits for OpenAI to end the sign-in, before it gives up
 )

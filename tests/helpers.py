@@ -11,6 +11,8 @@ from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
 
+import httpx2
+
 from protean.core import network
 
 
@@ -94,6 +96,22 @@ def parse_events(text: str) -> Events:
             (event.removeprefix("event: "), json.loads(data.removeprefix("data: ")))
         )
     return events
+
+
+def read_stream(response: httpx2.Response, person) -> Events:
+    """Read a server-sent stream to its end, doing `person` with the data of each `url` event (what
+    the person does in the browser while the sign-in waits)."""
+    found: Events = []
+    name = ""
+    for line in response.iter_lines():
+        if line.startswith("event: "):
+            name = line.removeprefix("event: ")
+        elif line.startswith("data: "):
+            data = json.loads(line.removeprefix("data: "))
+            found.append((name, data))
+            if name == "url":
+                person(data)
+    return found
 
 
 def free_port() -> int:

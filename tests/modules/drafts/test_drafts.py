@@ -477,10 +477,13 @@ def test_values_are_kept_in_the_keys_folder_not_in_family_json(
     }  # the empty serverEnv is left out
     assert oct(keys_file(home).stat().st_mode & 0o777) == "0o600"
     assert "s3cret" not in (home / "drafts" / "me_my-crew" / "family.json").read_text()
-    again = client.get("/api/drafts/me_my-crew").json()
-    assert again["secrets"]["mcps"]["root"]["jira"]["clientHeaders"] == {
-        "Authorization": "Bearer s3cret"
-    }
+    again = client.get("/api/drafts/me_my-crew")
+    assert again.json()["stored"]["mcps"]["root"]["jira"]["clientHeaders"] == [
+        "Authorization"
+    ]  # the names come back, never the values
+    assert "s3cret" not in again.text
+    revealed = client.post("/api/values/draft/me_my-crew/root/mcps/jira").json()
+    assert revealed["clientHeaders"] == {"Authorization": "Bearer s3cret"}
 
 
 def test_removing_a_name_or_an_mcp_removes_its_value(client, home, draft) -> None:

@@ -1,0 +1,174 @@
+import contextlib
+from collections.abc import AsyncGenerator
+
+from fastapi import APIRouter, Response
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import ValidationError
+
+from protean.core.errors import CONFLICT, INVALID_REQUEST, AppError
+from protean.core.patterns import ConnectionId
+from protean.core.sse import Event, sse_response
+from protean.models import chatgpt, store
+from protean.models.schemas import ApiKey, Connection, OAuth
+from protean.modules.models.schemas import (
+    Change,
+    ChatgptSignIn,
+    KeyOut,
+    NewKey,
+    Pasted,
+    Public,
+    Removed,
+    SignedOut,
+    invalid,
+    public,
+)
+
+router = APIRouter(prefix="/models", tags=["models"])
+
+
+@router.get("", response_model=list[Public], response_model_exclude_none=True)
+async def list_keys() -> list[Public]:
+    """The keys and sign-ins, in the order they were made. Never what they hold."""
+    return [public(c) for c in store.connections()]
+
+
+@router.post(
+    "", response_model=Public, response_model_exclude_none=True, status_code=201
+)
+async def add_key(body: NewKey) -> Public:
+    """Add an API key. 409 `already_exists` when the provider already has a key with that label."""
+    made = Connection(
+        id=store.new_id(),
+        provider=body.provider,
+        label=body.label,
+        credential=ApiKey(type="apiKey", key=body.key, base_url=body.base_url),
+    )
+    return public(store.add(made))
+
+
+@router.patch(
+    "/{connection_id}", response_model=Public, response_model_exclude_none=True
+)
+async def change_key(connection_id: ConnectionId, body: Change) -> Public:
+    """Rename a connection, replace its key, or change or take away its base URL."""
+    current = store.get(connection_id)
+    given = body.model_fields_set
+    if isinstance(current.credential, OAuth) and given - {"label", "background"}:
+        raise AppError(
+            422,
+            INVALID_REQUEST,
+            "A sign-in has only a label and background runs to change.",
+        )
+    if not isinstance(current.credential, OAuth) and "background" in given:
+        raise AppError(422, INVALID_REQUEST, "Only a sign-in has background runs.")
+    credential = current.credential.model_dump(by_alias=True, exclude_none=True)
+    if body.background is not None:
+        credential["background"] = body.background
+    if body.key is not None:
+        credential["key"] = body.key
+    if "base_url" in given:
+        if body.base_url is None:
+            credential.pop("baseUrl", None)
+        else:
+            credential["baseUrl"] = body.base_url
+    try:
+        changed = Connection.model_validate(
+            {
+                "id": current.id,
+                "provider": current.provider,
+                "label": body.label or current.label,
+                "credential": credential,
+            }
+        )
+    except ValidationError as exc:
+        raise invalid(exc) from None
+    return public(store.replace(changed))
+
+
+@router.delete(
+    "/{connection_id}",
+    status_code=204,
+    responses={
+        200: {
+            "model": Removed,
+            "description": "Removed, but OpenAI did not confirm the end.",
+        }
+    },
+)
+async def delete_key(connection_id: ConnectionId) -> Response:
+    """Forget a connection, and with it what says which account a sign-in was (signing in again makes
+    a new client: sign out instead to keep it). Agents that use it will be told it is gone when they
+    run. A ChatGPT sign-in is first ended at OpenAI (it tries for a few seconds and goes on without
+    it: this works with no network). 204 when nothing is left to say; 200 `{revoked: false}` when
+    OpenAI did not confirm that the sign-in ended, for the person to be told."""
+    found = store.get(connection_id)
+    confirmed = True
+    if isinstance(found.credential, OAuth):
+        confirmed = await chatgpt.revoke(found)
+    store.remove(connection_id)
+    if confirmed:
+        return Response(status_code=204)
+    return JSONResponse({"revoked": False})
+
+
+@router.post(
+    "/{connection_id}/sign-out",
+    response_model=SignedOut,
+    response_model_exclude_none=True,
+)
+async def sign_out(connection_id: ConnectionId) -> SignedOut:
+    """Sign out of ChatGPT on this device. OpenAI is asked to end the sign-in (a try of a few seconds)
+    and the tokens are dropped either way; `revoked` says whether OpenAI confirmed. The connection stays,
+    with the account it was, so that signing in again makes no new client. 409 for a key."""
+    changed, confirmed = await chatgpt.sign_out(connection_id)
+    return SignedOut(connection=public(changed), revoked=confirmed)
+
+
+@router.post("/{connection_id}/key", response_model=KeyOut)
+async def show_key(connection_id: ConnectionId) -> KeyOut:
+    """The key itself, for the eye button. A POST so that the origin check of the local guard
+    refuses other websites. A sign-in has no key to show."""
+    found = store.get(connection_id)
+    if not isinstance(found.credential, ApiKey):
+        raise AppError(409, CONFLICT, "This is a sign-in: there is no key to show.")
+    return KeyOut(key=found.credential.key)
+
+
+async def _signing_in(body: ChatgptSignIn) -> AsyncGenerator[Event]:
+    async with contextlib.aclosing(
+        chatgpt.sign_in(
+            label=body.label,
+            background=body.background,
+            reconnect=body.connection_id,
+        )
+    ) as events:
+        async for event, data in events:
+            if (
+                event == "done"
+            ):  # what is saved goes out as the list shows it: never its tokens
+                data = {
+                    "connection": public(data["connection"]).model_dump(
+                        by_alias=True, exclude_none=True
+                    )
+                }
+            yield event, data
+
+
+@router.post("/openai/chatgpt/sign-in")
+async def chatgpt_sign_in(body: ChatgptSignIn) -> StreamingResponse:
+    """Sign in with ChatGPT, streaming the progress.
+
+    Events: `url` ({authorizationUrl, redirectUri}): the person is to open it; then one `done`
+    ({connection}) or one `error` (`sign_in_failed`, `openai_unreachable`, `busy`, `already_exists`
+    when the label is taken, `not_found` for a connection to sign in again that is not there). The
+    stream is the sign-in: closing it ends it.
+    """
+    return sse_response(_signing_in(body))
+
+
+@router.post("/openai/chatgpt/callback", status_code=204)
+async def chatgpt_callback(body: Pasted) -> Response:
+    """Give the sign-in going on the address the browser ended at, for when it could not reach
+    Protean (which runs on another machine)."""
+    chatgpt.paste(body.url)
+    return Response(status_code=204)

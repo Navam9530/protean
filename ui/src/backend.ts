@@ -16,12 +16,22 @@ export interface DraftSummary {
   family: Record<string, any>; chatCount: number; accessedAt: number; size: number;
   editing: boolean; // a saved family of this name exists: these are unsaved changes to it
 }
-export interface Secrets { // by agent id, then MCP id, skill id or hook id
-  mcps: Record<string, Record<string, { clientHeaders: Record<string, string>; serverEnv: Record<string, string>; oauthClientSecret?: string | null }>>;
+/** The values of one MCP server. Sent: a name with a value is set, one sent empty is cleared, one left out keeps what is stored;
+ * `oauthClientSecret` null keeps it, "" clears it. */
+export interface McpValues { clientHeaders: Record<string, string>; serverEnv: Record<string, string>; oauthClientSecret?: string | null }
+/** What the editor sends with an autosave: only the values it knows, by agent id, then MCP id, skill id or hook id. */
+export interface Secrets {
+  mcps: Record<string, Record<string, McpValues>>;
   skills: Record<string, Record<string, Record<string, string>>>; // a skill's environment variables
   hooks: Record<string, Record<string, Record<string, string>>>; // a hook's environment variables
 }
-export interface DraftOut { name: string; updatedAt: number; family: Record<string, any>; prompts: Record<string, string>; secrets: Secrets; issues: Issue[] }
+/** What a draft or a family answers with: which names have a value, never the values (see `askMcpValues`). */
+export interface Stored {
+  mcps: Record<string, Record<string, { clientHeaders: string[]; serverEnv: string[]; oauthClientSecret: boolean }>>;
+  skills: Record<string, Record<string, string[]>>;
+  hooks: Record<string, Record<string, string[]>>;
+}
+export interface DraftOut { name: string; updatedAt: number; family: Record<string, any>; prompts: Record<string, string>; stored: Stored; issues: Issue[] }
 export type DraftSource =
   | { kind: "blank"; repo: string }
   | { kind: "family"; name: string }
@@ -47,10 +57,30 @@ export const putDraft = (name: string, f: Family, baseUpdatedAt: number | null) 
 /** The issues of the draft as it is on disk: ask after an upload, which changes the folders. */
 export const getIssues = (name: string) => api<Issue[]>(`/drafts/${name}/issues`);
 
+/** The values of one MCP server, skill or hook: the only way to read them, one entry at a time. A draft
+ * is asked where it exists (`materialized`), else the saved family. */
+export type ValuesScope = "draft" | "family";
+const valuesOf = (scope: ValuesScope, name: string, agentId: string, kind: "mcps" | "skills" | "hooks", itemId: string) =>
+  `/values/${scope}/${name}/${agentId}/${kind}/${itemId}`;
+export const askMcpValues = (scope: ValuesScope, name: string, agentId: string, mcpId: string) =>
+  api<McpValues>(valuesOf(scope, name, agentId, "mcps", mcpId), "POST");
+export const askSkillValues = (scope: ValuesScope, name: string, agentId: string, skillId: string) =>
+  api<Record<string, string>>(valuesOf(scope, name, agentId, "skills", skillId), "POST");
+export const askHookValues = (scope: ValuesScope, name: string, agentId: string, hookId: string) =>
+  api<Record<string, string>>(valuesOf(scope, name, agentId, "hooks", hookId), "POST");
+
 /** The blocks of a prompt that need the draft's folders: the tools block, and the skills block of each
  * agent in `skills` (skill ids by agent id). The skills are read from the draft's folder, so the upload comes first. */
 export const getPromptSections = (name: string, skills: Record<string, string[]>) =>
   api<{ tools: string; skills: Record<string, string> }>(`/drafts/${name}/prompt-sections`, "POST", { skills });
+
+export interface ToolParam { name: string; type: string | null; required: boolean; description: string }
+export interface ToolOut { name: string; description: string; params: ToolParam[] }
+export interface ToolsOut { server: string | null; tools: ToolOut[] }
+/** Connect to an MCP server (starting it when Protean runs it) and list its tools, with what each takes. It reads the
+ * draft as it is on disk, so the edits come first. Can take up to half a minute. */
+export const listMcpTools = (scope: "draft" | "family", name: string, agentId: string, mcpId: string) =>
+  api<ToolsOut>(`/mcp-tools/${scope}/${name}/${agentId}/${mcpId}`, "POST");
 
 /** How many files were stored, and how many the picked folder had left out (see `pickable`). */
 export interface Uploaded { files: number; skipped: number }
@@ -68,13 +98,16 @@ export function toFamily(out: Omit<DraftOut, "updatedAt">): Family {
   walk(family.agents, (a) => {
     a.prompt = out.prompts[a.id] ?? "";
     a.mcps ??= []; a.skills ??= []; a.hooks ??= []; a["sub-agents"] ??= [];
-    for (const h of a.hooks) h.envValues = out.secrets?.hooks?.[a.id]?.[h.id] ?? {};
-    for (const s of a.skills) s.envValues = out.secrets?.skills?.[a.id]?.[s.id] ?? {};
+    // The values are not in the answer: the editor knows none yet, and only which names have one.
+    for (const h of a.hooks) { h.envValues = {}; h.envStored = out.stored?.hooks?.[a.id]?.[h.id] ?? []; }
+    for (const s of a.skills) { s.envValues = {}; s.envStored = out.stored?.skills?.[a.id]?.[s.id] ?? []; }
     for (const m of a.mcps) {
-      const v = out.secrets?.mcps?.[a.id]?.[m.id];
-      m.clientHeaderValues = v?.clientHeaders ?? {};
-      m.serverEnvValues = v?.serverEnv ?? {};
-      m.oauthClientSecretValue = v?.oauthClientSecret ?? "";
+      const v = out.stored?.mcps?.[a.id]?.[m.id];
+      m.clientHeaderValues = {};
+      m.serverEnvValues = {};
+      m.clientHeaderStored = v?.clientHeaders ?? [];
+      m.serverEnvStored = v?.serverEnv ?? [];
+      m.oauthClientSecretStored = v?.oauthClientSecret ?? false;
     }
     a.position = { x: 0, y: 0 }; // computed below
   });
@@ -104,20 +137,21 @@ function toDoc(f: Family): { family: Omit<Family, "name">; prompts: Record<strin
     prompts[a.id] = a.prompt ?? ""; delete a.prompt; delete (a as Partial<Agent>).position;
     for (const h of a.hooks) { // a hook's values are kept under its agent and its id
       if (h.env?.length) (secrets.hooks[a.id] ??= {})[h.id] = h.envValues ?? {};
-      delete h.envValues;
+      delete h.envValues; delete h.envStored;
       if (!h.cwd) delete h.cwd; // no folder chosen
     }
     for (const s of a.skills) {
       if (s.env?.length) (secrets.skills[a.id] ??= {})[s.id] = s.envValues ?? {};
-      delete s.envValues;
+      delete s.envValues; delete s.envStored;
     }
     for (const m of a.mcps) { // the values go to the keys folder, the names stay in family.json
       if (m.clientHeaders?.length || m.serverEnv?.length || m.oauth?.clientId) {
         (secrets.mcps[a.id] ??= {})[m.id] = {
-          clientHeaders: m.clientHeaderValues ?? {}, serverEnv: m.serverEnvValues ?? {}, oauthClientSecret: m.oauthClientSecretValue || null,
+          clientHeaders: m.clientHeaderValues ?? {}, serverEnv: m.serverEnvValues ?? {}, oauthClientSecret: m.oauthClientSecretValue ?? null,
         };
       }
       delete m.clientHeaderValues; delete m.serverEnvValues; delete m.oauthClientSecretValue;
+      delete m.clientHeaderStored; delete m.serverEnvStored; delete m.oauthClientSecretStored;
       if (!m.headersHelper) delete m.headersHelper;
       if (m.oauth && !m.oauth.clientId && !m.oauth.callbackPort && !m.oauth.scopes && !m.oauth.authServerMetadataUrl) delete m.oauth; // nothing set
       if (!m.args?.length) delete m.args;
@@ -169,8 +203,10 @@ export const revealFolder = (target: RevealTarget) => api<null>("/reveal", "POST
 export type SignInScope = "draft" | "family";
 /** Where the sign-in stands, from what is kept: the server is not asked. */
 export interface SignInStatus { state: "signed-out" | "signed-in" | "expired"; scope: string | null; expiresAt: number | null }
-/** The first event of a sign-in: where the person is to go. */
-export interface SignInStep { authorizationUrl: string; scope: string | null; server: string; redirectUri: string }
+/** The first event of any sign-in: where the person is to go, and where the browser comes back to. */
+export interface SignInAddress { authorizationUrl: string; redirectUri: string }
+/** The first event of signing in to an MCP server. */
+export interface SignInStep extends SignInAddress { scope: string | null; server: string }
 export interface SignedIn { state: SignInStatus["state"]; scope: string | null; expiresAt: number | null; tools: number }
 const signInPath = (scope: SignInScope, name: string, agentId: string, mcpId: string) => `/oauth/${scope}/${name}/${agentId}/${mcpId}`;
 export const signInStatus = (scope: SignInScope, name: string, agentId: string, mcpId: string) =>
@@ -183,3 +219,42 @@ export const pasteSignIn = (scope: SignInScope, name: string, agentId: string, m
   api<null>(`${signInPath(scope, name, agentId, mcpId)}/callback`, "POST", { url });
 export const signOut = (scope: SignInScope, name: string, agentId: string, mcpId: string) =>
   api<null>(signInPath(scope, name, agentId, mcpId), "DELETE");
+
+/** ---- the keys and sign-ins of the model providers (src/protean/models) ---- */
+export type Provider = "anthropic" | "openai" | "google";
+/** What the UI sees of a connection: what it is, never what it holds. */
+export interface Connection {
+  id: string; provider: Provider; label: string; type: "apiKey" | "oauth";
+  baseUrl?: string; // an OpenAI key for an OpenAI-compatible service
+  email?: string; expiresAt?: number; background?: boolean; // a sign-in
+  ended?: boolean; // a sign-in with no tokens: OpenAI would not renew them, or the person signed out
+  signedOut?: boolean; // ...and it was the person: the account is kept, so signing in again makes no new client
+}
+export interface NewKey { provider: Provider; label: string; key: string; baseUrl?: string }
+/** What to change: what is left out stays, and `baseUrl: null` takes the address away. A sign-in has only
+ * `label` and `background` to change. */
+export interface ChangeKey { label?: string; key?: string; baseUrl?: string | null; background?: boolean }
+
+export const listConnections = () => api<Connection[]>("/models");
+export const addKey = (body: NewKey) => api<Connection>("/models", "POST", body);
+export const changeKey = (id: string, body: ChangeKey) => api<Connection>(`/models/${id}`, "PATCH", body);
+/** Forget a connection. `{ revoked: false }` when it was a sign-in that OpenAI did not confirm the end of
+ * (nothing, null, when there is nothing to tell). */
+export const deleteConnection = (id: string) => api<{ revoked: boolean } | null>(`/models/${id}`, "DELETE");
+/** Sign out of ChatGPT on this device: the sign-in stays, as the account it was, with no tokens. `revoked`:
+ * whether OpenAI confirmed that it ended. */
+export const signOutConnection = (id: string) =>
+  api<{ connection: Connection; revoked: boolean }>(`/models/${id}/sign-out`, "POST");
+/** The key itself: the one place it comes out, and only when asked. */
+export const askKey = (id: string) => api<{ key: string }>(`/models/${id}/key`, "POST").then((r) => r.key);
+
+/** ---- signing in with ChatGPT (src/protean/models/chatgpt.py) ---- */
+/** `connectionId`: sign in again the connection that has it, which keeps its id. `background`: the person
+ * agrees that runs in the background (jobs, hooks) may use the plan. `label` left out: ChatGPT (and the email). */
+export interface ChatgptRequest { label?: string; background?: boolean; connectionId?: string }
+/** Sign in: `onEvent` gets `url` (open it), and the promise ends with the connection that was saved. Aborting
+ * `signal` ends the sign-in. */
+export const chatgptSignIn = (body: ChatgptRequest, onEvent: OnEvent, signal: AbortSignal) =>
+  stream<{ connection: Connection }>("/models/openai/chatgpt/sign-in", body, onEvent, signal).then((r) => r.connection);
+/** For when the browser could not reach Protean: the address it ended at. */
+export const pasteChatgpt = (url: string) => api<null>("/models/openai/chatgpt/callback", "POST", { url });

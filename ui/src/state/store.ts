@@ -4,6 +4,7 @@ import * as backend from "../backend";
 import type { DraftOut, DraftSummary, FamilySummary } from "../backend";
 import type { Agent, Family } from "../types/family";
 import type { Issue } from "../types/issue";
+import { useTools } from "./tools";
 import { findAgent, inSubtree, layout, uniqueId, newAgent, walk } from "./tree";
 
 const AUTOSAVE_MS = 1500;
@@ -164,7 +165,7 @@ export const useStore = create<State>()((set, get) => {
   /** A draft from the backend has an `updatedAt`; a saved family opened for viewing has none yet. */
   async function show(out: Omit<DraftOut, "updatedAt"> & { updatedAt?: number }, keepHistory = false) {
     clearTimeout(timer);
-    if (!keepHistory) forget();
+    if (!keepHistory) { forget(); useTools.getState().forget(); } // another draft: the tool lists were of the one before
     set({ draft: backend.toFamily(out), materialized: out.updatedAt !== undefined, baseUpdatedAt: out.updatedAt ?? null, dirty: false, autosave: "saved", autosaveError: null, selectedId: null, issues: out.issues ?? [], focus: null });
   }
 
@@ -229,6 +230,7 @@ export const useStore = create<State>()((set, get) => {
     close: async () => {
       const ok = await get().flush();
       forget();
+      useTools.getState().forget();
       set({ draft: null, dirty: false, selectedId: null, autosave: "saved", issues: [], focus: null });
       void get().refresh();
       return ok;

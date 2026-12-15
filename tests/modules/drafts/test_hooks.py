@@ -314,9 +314,11 @@ def test_hook_values_live_in_the_keys_folder_and_follow_a_save(
     key = home / "keys" / "drafts" / NAME / "hooks" / "root" / "notify.json"
     assert json.loads(key.read_text()) == {"API_KEY": "s3cret"}
     assert oct(key.stat().st_mode & 0o777) == "0o600"
-    assert client.get(URL).json()["secrets"]["hooks"] == {
-        "root": {"notify": {"API_KEY": "s3cret"}}
-    }
+    got = client.get(URL)
+    assert got.json()["stored"]["hooks"] == {"root": {"notify": ["API_KEY"]}}
+    assert "s3cret" not in got.text
+    asked = client.post(f"/api/values/draft/{NAME}/root/hooks/notify").json()
+    assert asked == {"API_KEY": "s3cret"}
     assert "s3cret" not in (home / "drafts" / NAME / "family.json").read_text()
     assert save(client)[-1][0] == "done"
     saved_key = home / "keys" / "families" / NAME / "hooks" / "root" / "notify.json"

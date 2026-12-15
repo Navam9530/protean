@@ -112,9 +112,16 @@ def serving(script: str, port: int, **env: str) -> Iterator[None]:
 
 
 def test_a_stdio_server_of_the_old_era(tmp_path: Path) -> None:
-    assert probe(entry(), tmp_path) == mcp.Probed(
-        "legacy 2025-06-18", "legacy 1.0", ["alpha", "beta"]
+    probed = probe(entry(), tmp_path)
+    assert (probed.era, probed.server, probed.tools) == (
+        "legacy 2025-06-18",
+        "legacy 1.0",
+        ["alpha", "beta"],
     )
+    assert [(t.name, t.description) for t in probed.described] == [
+        ("alpha", "Does alpha."),
+        ("beta", "Does beta."),
+    ]
 
 
 def test_a_stdio_server_of_the_new_era(tmp_path: Path) -> None:

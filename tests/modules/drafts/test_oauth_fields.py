@@ -163,8 +163,11 @@ def test_the_client_secret_is_kept_in_the_oauth_key(client, draft) -> None:
     assert json.loads(secret_file().read_text()) == {
         "oauth": {"clientSecret": "s3cret"}  # nothing else: an empty key is left out
     }
-    got = client.get(URL).json()["secrets"]["mcps"]["root"]["notion"]
-    assert got["oauthClientSecret"] == "s3cret"
+    got = client.get(URL)
+    assert got.json()["stored"]["mcps"]["root"]["notion"]["oauthClientSecret"] is True
+    assert "s3cret" not in got.text
+    asked = client.post(f"/api/values/draft/{NAME}/root/mcps/notion").json()
+    assert asked["oauthClientSecret"] == "s3cret"
 
 
 def test_the_client_secret_and_a_sign_in_share_the_oauth_key(client, draft) -> None:
@@ -177,12 +180,12 @@ def test_the_client_secret_and_a_sign_in_share_the_oauth_key(client, draft) -> N
         "oauth": {"clientSecret": "s3cret", **sign_in}
     }
     got = client.get(URL)
+    assert got.json()["stored"]["mcps"]["root"]["notion"]["oauthClientSecret"] is True
+    asked = client.post(f"/api/values/draft/{NAME}/root/mcps/notion")
+    assert asked.json()["oauthClientSecret"] == "s3cret"
     assert (
-        got.json()["secrets"]["mcps"]["root"]["notion"]["oauthClientSecret"] == "s3cret"
-    )
-    assert (
-        "at-1" not in got.text
-    )  # the secret comes back to the editor, the sign-in never
+        "at-1" not in got.text and "at-1" not in asked.text
+    )  # the sign-in never comes
 
 
 def test_removing_the_client_id_takes_the_secret_and_keeps_the_sign_in(

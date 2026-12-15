@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { Trash2, X, FolderUp } from "lucide-react";
 import { useStore } from "../state/store";
 import { findAgent, walk } from "../state/tree";
-import { uploadItem } from "../backend";
+import { askHookValues, askMcpValues, uploadItem } from "../backend";
 import { skippedNote } from "../api";
 import { slugify } from "../state/family";
 import { skillFolderChanged } from "../state/promptSync";
+import { unseenHook, unseenMcp, withHookValues, withMcpValues } from "../state/values";
 import { mark, ofAgent, ofField, ofItem, worst } from "../state/issues";
 import type { Issue } from "../types/issue";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -28,6 +29,7 @@ export default function AgentPanel() {
   const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft, refreshIssues } = useStore();
   const issues = useStore((s) => s.issues);
   const focus = useStore((s) => s.focus);
+  const materialized = useStore((s) => s.materialized); // a saved family has no draft folder until it is edited
   const [skillError, setSkillError] = useState<string | null>(null);
   const [skillNote, setSkillNote] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -50,6 +52,16 @@ export default function AgentPanel() {
   const set = (p: Parameters<typeof updateAgent>[1]) => updateAgent(agent.id, p);
   // Skill, MCP server and hook folders are stored under the agent's id, so the id is fixed once it has any.
   const idLocked = agent.skills.length > 0 || agent.mcps.some((m) => m.managedBy === "harness" && m.cwd) || agent.hooks.some((h) => h.cwd);
+  /** The values of an agent's servers and hooks are kept under its id: fetch the ones not seen yet, so that they follow a new id. */
+  async function adoptStored() {
+    if (idLocked || !draft) return;
+    const where = materialized ? "draft" : "family";
+    try {
+      const mcps = await Promise.all(agent!.mcps.map(async (m) => (unseenMcp(m) ? withMcpValues(m, await askMcpValues(where, draft.name, agent!.id, m.id)) : m)));
+      const hooks = await Promise.all(agent!.hooks.map(async (h) => (unseenHook(h) ? withHookValues(h, await askHookValues(where, draft.name, agent!.id, h.id)) : h)));
+      if (mcps.some((m, i) => m !== agent!.mcps[i]) || hooks.some((h, i) => h !== agent!.hooks[i])) set({ mcps, hooks });
+    } catch { /* the values stay on the backend: a new id would leave them behind, and the missing ones are flagged */ }
+  }
   const at = (field: string) => ofField(mine.filter((i) => i.kind === "agent"), field);
   const levelOf = (t: Tab) => worst(mine.filter((i) => tabOf(i) === t));
   const childLevel = (id: string) => worst(ofAgent(issues, id));
@@ -76,7 +88,7 @@ export default function AgentPanel() {
   const tabs: [Tab, string, number?][] = [
     ["general", "General"],
     ["prompt", "Prompt"],
-    ["tools", "Tools", agent.mcps.length + agent["sub-agents"].length],
+    ["tools", "Tools"],
     ["skills", "Skills", agent.skills.length],
     ["hooks", "Hooks", agent.hooks.length],
   ];
@@ -117,6 +129,7 @@ export default function AgentPanel() {
                   value={idText}
                   disabled={idLocked}
                   title={idLocked ? "Remove this agent’s skills and folders to change its id" : undefined}
+                  onFocus={() => void adoptStored()}
                   onChange={(e) => {
                     const v = e.target.value.toLowerCase();
                     setIdText(v);

@@ -1,3 +1,4 @@
+import { leaveEditor } from "../../state/leave";
 import { AlertTriangle, ArrowLeft, Check, Loader2, Redo2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useStore } from "../../state/store";
@@ -37,9 +38,7 @@ export default function FamilyCreation() {
     setFocus(issue); // after select(), which clears the focus
   }
 
-  async function back() {
-    if (!(await close()) && !confirm("Your latest changes could not be saved. Leave anyway?")) return;
-  }
+  const back = leaveEditor;
   const editing = families.some((f) => f.name === draft.name);
 
   return (

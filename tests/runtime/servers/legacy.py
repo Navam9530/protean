@@ -5,6 +5,7 @@ library only. It speaks over stdio, or over http when given `--port N`; it answe
     START_DELAY  seconds to wait before it starts to answer
     PIDFILE      a file to write its process id to
     PAGE         list this many tools at a time, with a cursor to the next page
+    SCHEMA       the input schema of every tool, as JSON (default: an object with no properties)
 """
 
 import json
@@ -31,7 +32,11 @@ def reply(message: dict) -> dict | None:
             "serverInfo": {"name": "legacy", "version": "1.0"},
         }
     elif method == "tools/list":
-        listed = [{"name": t, "inputSchema": {"type": "object"}} for t in TOOLS]
+        schema = json.loads(os.environ.get("SCHEMA", '{"type": "object"}'))
+        listed = [
+            {"name": t, "description": f"Does {t}.", "inputSchema": schema}
+            for t in TOOLS
+        ]
         result = {"tools": listed}
         page = int(os.environ.get("PAGE", "0"))
         if page:

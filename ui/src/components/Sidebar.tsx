@@ -1,6 +1,9 @@
 import { useState } from "react";
-import { LogOut, Menu, Orbit, PanelLeftClose } from "lucide-react";
+import { KeyRound, LogOut, Menu, Network, Orbit, PanelLeftClose } from "lucide-react";
+import { leaveEditor } from "../state/leave";
 import { useProfile } from "../state/profile";
+import { useStore } from "../state/store";
+import { useView, type Tab } from "../state/view";
 import ConfirmDialog from "./ConfirmDialog";
 import ResizeHandle from "./ResizeHandle";
 
@@ -21,6 +24,15 @@ export default function Sidebar() {
   const { owner, source, avatarUrl, openAuth, logout } = useProfile();
   const [confirming, setConfirming] = useState(false);
   const [collapsed, setCollapsed] = useState(remembered);
+  const editing = useStore((s) => s.draft !== null);
+  const tab = useView((v) => v.tab);
+  const current: Tab = editing ? "families" : tab; // a family that is open belongs to Families
+  /** Going to a tab leaves an open family the way the back arrow does. */
+  async function go(next: Tab) {
+    if (editing) await leaveEditor();
+    else if (next === tab) return;
+    useView.getState().show(next);
+  }
   const toggle = () => {
     setCollapsed(!collapsed);
     try { localStorage.setItem(KEY, collapsed ? "0" : "1"); } catch { /* the choice is just not remembered */ }
@@ -38,7 +50,14 @@ export default function Sidebar() {
           </>
         )}
       </div>
-      <nav className="sb-nav">{/* sections will be added later */}</nav>
+      <nav className="sb-nav">
+        <button className={`sb-tab${current === "families" ? " on" : ""}`} title="Families" aria-current={current === "families" ? "page" : undefined} onClick={() => void go("families")}>
+          <Network size={16} /> <span>Families</span>
+        </button>
+        <button className={`sb-tab${current === "models" ? " on" : ""}`} title="Models" aria-current={current === "models" ? "page" : undefined} onClick={() => void go("models")}>
+          <KeyRound size={16} /> <span>Models</span>
+        </button>
+      </nav>
       <button
         className="sb-profile"
         title={source === "github" ? "Signed in with GitHub" : "Not signed in. Click to sign in with GitHub"}

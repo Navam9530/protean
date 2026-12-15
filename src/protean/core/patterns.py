@@ -22,6 +22,7 @@ TAG_PATTERN = r"^[A-Za-z0-9._/-]{1,100}$"  # a git tag; see `check_version` for 
 # ---- ids that become file and folder names ----------------------------------------------------
 ID_PATTERN = r"^[a-z0-9][a-z0-9-]*$"  # an agent, skill or MCP server
 IMPORT_ID_PATTERN = r"^[0-9a-f]{32}$"  # a folder under imports/
+CONNECTION_ID_PATTERN = r"^[0-9a-f]{32}$"  # a key or sign-in in keys/models.json
 
 # ---- family.json contents -------------------------------------------------------------------
 FAMILY_VERSION_PATTERN = r"^\d+\.\d+\.\d+$"  # MAJOR.MINOR.PATCH
@@ -44,4 +45,5 @@ Owner = Annotated[str, Path(pattern=OWNER_PATTERN)]
 Repo = Annotated[str, Path(pattern=REPO_PATTERN)]
 ItemId = Annotated[str, Path(pattern=ID_PATTERN)]  # an agent, skill or MCP server
 ImportId = Annotated[str, Path(pattern=IMPORT_ID_PATTERN)]
+ConnectionId = Annotated[str, Path(pattern=CONNECTION_ID_PATTERN)]
 Version = Annotated[str, AfterValidator(check_version)]  # a tag, in a query or a body

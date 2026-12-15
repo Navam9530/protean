@@ -20,24 +20,41 @@ def ensure_workspace() -> None:
     config.KEYS_DIR.chmod(0o700)  # enforce even if it already existed
 
 
-def read_json(path: Path) -> dict[str, Any] | None:
-    """Return the parsed file, or None if it does not exist."""
+def _load(path: Path) -> tuple[bool, Any]:
+    """Whether the file exists, and what it holds."""
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return None
+        return False, None
     try:
-        data = json.loads(text)
+        return True, json.loads(text)
     except json.JSONDecodeError as exc:
         raise AppError(
             500, CORRUPT_FILE, f"{path.name} is not valid JSON; fix or delete it."
         ) from exc
+
+
+def read_json(path: Path) -> dict[str, Any] | None:
+    """Return the parsed file, or None if it does not exist."""
+    found, data = _load(path)
+    if not found:
+        return None
     if not isinstance(data, dict):
         raise AppError(500, CORRUPT_FILE, f"{path.name} must contain a JSON object.")
     return data
 
 
-def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+def read_json_list(path: Path) -> list[Any] | None:
+    """Return the parsed file, or None if it does not exist. The file holds a JSON array."""
+    found, data = _load(path)
+    if not found:
+        return None
+    if not isinstance(data, list):
+        raise AppError(500, CORRUPT_FILE, f"{path.name} must contain a JSON array.")
+    return data
+
+
+def write_json_atomic(path: Path, data: dict[str, Any] | list[Any]) -> None:
     """Write JSON via a temp file + rename, so readers never see a partial file. Mode 0600."""
     write_text_atomic(path, json.dumps(data, indent=2))
 

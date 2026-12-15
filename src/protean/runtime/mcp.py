@@ -18,7 +18,7 @@ import ssl
 import tempfile
 from collections import deque
 from collections.abc import AsyncGenerator, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -52,11 +52,23 @@ class _Exited(Exception):
 
 
 @dataclass
+class Described:
+    """A tool as the server lists it: for showing, never stored."""
+
+    name: str
+    description: str
+    schema: dict[str, Any]  # its input, as JSON Schema
+
+
+@dataclass
 class Probed:
     era: str  # "modern 2026-07-28" or "legacy 2025-11-25"
     server: str | None  # what the server calls itself: "name 1.2.3"
     tools: list[str] | None  # None when the server has no tools to list
     note: str | None = None  # something worth a warning
+    described: list[Described] = field(
+        default_factory=list
+    )  # `tools`, with what they take
 
 
 def _output(lines: Iterable[str]) -> str:
@@ -84,16 +96,24 @@ async def _inspect(client: Client) -> Probed:
     era = "modern" if version in MODERN_PROTOCOL_VERSIONS else "legacy"
     info = client.server_info
     tools = None
+    described: list[Described] = []
     if client.server_capabilities.tools is not None:
         tools, cursor = [], None
         for _ in range(100):  # a server whose pages never end cannot hold the check
             page = await client.list_tools(cursor=cursor)
             tools += [tool.name for tool in page.tools]
+            described += [
+                Described(t.name, t.description or "", dict(t.input_schema or {}))
+                for t in page.tools
+            ]
             cursor = page.next_cursor
             if not cursor:
                 break
     return Probed(
-        f"{era} {version}", f"{info.name} {info.version}" if info else None, tools
+        f"{era} {version}",
+        f"{info.name} {info.version}" if info else None,
+        tools,
+        described=described,
     )
 
 

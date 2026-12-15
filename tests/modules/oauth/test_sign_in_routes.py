@@ -1,20 +1,16 @@
 """The endpoints for signing in to an MCP server: status, the sign-in stream, a pasted address, and
 signing out. The stream is tried against a real server of the app, as the browser's editor uses it."""
 
-import json
-import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import httpx2
 import pytest
-import uvicorn
-from helpers import family, free_port
+from helpers import family, read_stream
 from oauth_fake import Fake
 
 from protean import config
-from protean.app import create_app
 from protean.core.storage import write_json_atomic
 from protean.runtime import oauth, signin
 
@@ -42,39 +38,6 @@ def where(scope: str = "draft", agent: str = "lead", mcp: str = "docs") -> str:
 def fake(home) -> Iterator[Fake]:
     with Fake() as served:
         yield served
-
-
-@pytest.fixture
-def live(home) -> Iterator[str]:
-    """The app on a real port, since a sign-in is a stream that must be read while it goes on."""
-    port = free_port()
-    server = uvicorn.Server(
-        uvicorn.Config(create_app(), host="127.0.0.1", port=port, log_level="warning")
-    )
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started:
-        assert time.monotonic() < deadline, "the app did not start"
-        time.sleep(0.02)
-    yield f"http://127.0.0.1:{port}"
-    server.should_exit = True
-    thread.join(10)
-
-
-def events(response: httpx2.Response, person) -> list[tuple[str, dict]]:
-    """Read a stream to its end, doing `person` at the address of each `url` event."""
-    found: list[tuple[str, dict]] = []
-    name = ""
-    for line in response.iter_lines():
-        if line.startswith("event: "):
-            name = line.removeprefix("event: ")
-        elif line.startswith("data: "):
-            data = json.loads(line.removeprefix("data: "))
-            found.append((name, data))
-            if name == "url":
-                person(data)
-    return found
 
 
 # ---- status, on the test client --------------------------------------------------------------------------------
@@ -126,7 +89,7 @@ def test_a_stdio_server_has_nothing_to_sign_in_to(client, home) -> None:
 def test_signing_in_and_out_through_the_app(live, fake) -> None:
     make_draft(fake.url)
     with httpx2.stream("POST", live + where() + "/sign-in", timeout=30) as stream:
-        got = events(stream, lambda url: fake.browser(url["authorizationUrl"]))
+        got = read_stream(stream, lambda url: fake.browser(url["authorizationUrl"]))
     assert [name for name, _ in got] == ["url", "done"]
     assert got[0][1]["scope"] is None and got[0][1]["redirectUri"].startswith(
         "http://localhost:"
@@ -155,7 +118,7 @@ def test_the_address_the_browser_ended_at_can_be_pasted_through_the_app(
         assert sent.status_code == 204
 
     with httpx2.stream("POST", live + where() + "/sign-in", timeout=30) as stream:
-        got = events(stream, far_away)
+        got = read_stream(stream, far_away)
     assert got[-1][0] == "done"
 
 
@@ -173,7 +136,7 @@ def test_a_paste_that_is_not_an_address_the_browser_ended_at(live, fake) -> None
         )
 
     with httpx2.stream("POST", live + where() + "/sign-in", timeout=30) as stream:
-        got = events(stream, wrong)
+        got = read_stream(stream, wrong)
     assert got[-1] == (
         "error",
         {
@@ -199,7 +162,7 @@ def test_signing_out_while_a_sign_in_goes_on_is_refused(live, fake) -> None:
         fake.browser(url["authorizationUrl"])
 
     with httpx2.stream("POST", live + where() + "/sign-in", timeout=30) as stream:
-        got = events(stream, meanwhile)
+        got = read_stream(stream, meanwhile)
     assert got[-1][0] == "done"
 
 
@@ -208,7 +171,7 @@ def test_a_server_already_being_signed_in_to_is_busy(live, fake) -> None:
 
     def again(url: dict) -> None:
         with httpx2.stream("POST", live + where() + "/sign-in", timeout=30) as second:
-            got = events(second, lambda _: None)
+            got = read_stream(second, lambda _: None)
         assert got == [
             (
                 "error",
@@ -221,7 +184,7 @@ def test_a_server_already_being_signed_in_to_is_busy(live, fake) -> None:
         fake.browser(url["authorizationUrl"])
 
     with httpx2.stream("POST", live + where() + "/sign-in", timeout=30) as stream:
-        assert events(stream, again)[-1][0] == "done"
+        assert read_stream(stream, again)[-1][0] == "done"
     assert not signin._open
 
 

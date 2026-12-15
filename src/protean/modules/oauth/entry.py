@@ -11,6 +11,7 @@ from protean import config
 from protean.core.errors import INVALID_REQUEST, NOT_FOUND, AppError
 from protean.core.storage import read_json
 from protean.family import values
+from protean.family.folder import find_mcp
 from protean.family.schemas import McpEntry
 from protean.runtime import oauth
 
@@ -23,20 +24,6 @@ class Found:
     folder: Path  # where its commands run: the draft's or the family's own folder
 
 
-def _raw(family: dict, agent_id: str, mcp_id: str) -> dict | None:
-    stack = [family.get("agents")]
-    while stack:
-        agent = stack.pop()
-        if not isinstance(agent, dict):
-            continue
-        if agent.get("id") == agent_id:
-            for each in agent.get("mcps") or []:
-                if isinstance(each, dict) and each.get("id") == mcp_id:
-                    return each
-        stack += agent.get("sub-agents") or []
-    return None
-
-
 def find(
     scope: Literal["draft", "family"], name: str, agent_id: str, mcp_id: str
 ) -> Found:
@@ -44,7 +31,7 @@ def find(
     family = read_json(folder / "family.json")
     if family is None:
         raise AppError(404, NOT_FOUND, f"There is no {scope} named “{name}”.")
-    raw = _raw(family, agent_id, mcp_id)
+    raw = find_mcp(family, agent_id, mcp_id)
     if raw is None:
         raise AppError(
             404, NOT_FOUND, f"“{agent_id}” has no MCP server called “{mcp_id}”."

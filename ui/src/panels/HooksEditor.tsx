@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Plus, X, Zap } from "lucide-react";
 import { useStore } from "../state/store";
 import { findAgent } from "../state/tree";
-import { uploadItem } from "../backend";
+import { askHookValues, uploadItem } from "../backend";
 import { skippedNote } from "../api";
 import { slugify } from "../state/family";
+import { unseenHook, withHookValues } from "../state/values";
 import { mark, ofField, ofItem, worst } from "../state/issues";
 import FolderButton from "../components/FolderButton";
 import InfoTip from "../components/InfoTip";
@@ -31,6 +32,7 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
   onChange: (h: Hook) => void; onFolder: (files: File[]) => void; onRemove: () => void;
 }) {
   const focus = useStore((s) => s.focus);
+  const scope = useStore((s) => s.materialized) ? "draft" : "family"; // a saved family has no draft folder until it is edited
   const [open, setOpen] = useState(startOpen);
   const [idText, setIdText] = useState(hook.id); // what is typed; only a valid, unused id reaches the draft
   const [idErr, setIdErr] = useState(false);
@@ -41,6 +43,13 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const at = (field: string, name?: string) => ofField(issues, field, name);
   const count = hook.env?.length ?? 0;
+  const latest = useRef({ hook, onChange });
+  latest.current = { hook, onChange };
+  /** The values are kept under the hook's id: fetch the ones not seen yet, so that they follow a new id. */
+  function adopt() {
+    if (!unseenHook(hook)) return;
+    askHookValues(scope, draft, agentId, hook.id).then((got) => latest.current.onChange(withHookValues(latest.current.hook, got)), () => undefined);
+  }
   const setId = (v: string) => {
     setIdText(v);
     const ok = ID.test(v) && !others.includes(v);
@@ -68,7 +77,7 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
                 <InfoTip text="A short name for this hook: lowercase letters, digits and dashes, unique among this agent's hooks." />
               </label>
               <input className={`input mono ${idErr ? "error" : mark(at("id"))}`} value={idText}
-                onChange={(e) => setId(e.target.value.toLowerCase())}
+                onFocus={adopt} onChange={(e) => setId(e.target.value.toLowerCase())}
                 onBlur={() => { if (idErr) { setIdText(hook.id); setIdErr(false); } }} />
               <Issues list={at("id")} />
             </div>
@@ -111,7 +120,7 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
             <label>Environment variables
               <InfoTip text="What the command needs. The names go into family.json. The values stay on this device, in your keys folder, and are never published." />
             </label>
-            <KeyValueEditor names={hook.env ?? []} values={hook.envValues ?? {}} namePlaceholder="API_KEY" valuePlaceholder="value" issues={at("env")}
+            <KeyValueEditor names={hook.env ?? []} values={hook.envValues ?? {}} stored={hook.envStored} ask={() => askHookValues(scope, draft, agentId, hook.id)} namePlaceholder="API_KEY" valuePlaceholder="value" issues={at("env")}
               onChange={(env, envValues) => onChange({ ...hook, env: env.length ? env : undefined, envValues })} />
           </div>
         </div>

@@ -30,7 +30,14 @@ DRAFT_EXISTS = "draft_exists"
 NOT_PROTEAN_REPO = "not_protean_repo"
 NOT_READY = "not_ready"  # a server or hook command of the family did not pass its check
 BUSY = "busy"  # the same thing is already being done
-SIGN_IN_FAILED = "sign_in_failed"  # signing in to an MCP server did not work
+MCP_FAILED = "mcp_failed"  # an MCP server could not be reached or did not answer
+SIGN_IN_FAILED = (
+    "sign_in_failed"  # signing in (to an MCP server, or with ChatGPT) did not work
+)
+SIGN_IN_ENDED = (
+    "sign_in_ended"  # OpenAI would not renew a ChatGPT sign-in: it has to be done again
+)
+OPENAI_UNREACHABLE = "openai_unreachable"  # OpenAI's sign-in server did not answer
 INTERNAL = "internal_error"
 
 

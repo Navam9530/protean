@@ -1,13 +1,15 @@
-import { useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
-import { signInStatus, signOut, type SignInStatus } from "../backend";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, Eye, EyeOff } from "lucide-react";
+import { askMcpValues, signInStatus, signOut, type SignInStatus } from "../backend";
 import { useStore } from "../state/store";
 import { mark, ofField } from "../state/issues";
+import { withMcpValues } from "../state/values";
+import { STORED } from "./KeyValueEditor";
 import type { McpEntry } from "../types/family";
 import type { Issue } from "../types/issue";
 import InfoTip from "../components/InfoTip";
 import Issues from "../components/Issues";
-import SignInDialog from "../components/SignInDialog";
+import { McpSignInDialog } from "../components/SignInDialog";
 
 const WORDS = { "signed-out": "Not signed in", "signed-in": "Signed in", expired: "The sign-in ended" } as const;
 
@@ -67,7 +69,7 @@ export default function SignIn({ draft, agentId, mcp, issues }: { draft: string;
       )}
       <Issues list={at} />
       {problem && <div className="mp-error">{problem}</div>}
-      {dialog && <SignInDialog scope="draft" name={draft} agentId={agentId} mcpId={mcp.id} url={mcp.url ?? ""} onClose={(ok) => void finished(ok)} />}
+      {dialog && <McpSignInDialog scope="draft" name={draft} agentId={agentId} mcpId={mcp.id} url={mcp.url ?? ""} onClose={(ok) => void finished(ok)} />}
     </div>
   );
 }
@@ -75,8 +77,23 @@ export default function SignIn({ draft, agentId, mcp, issues }: { draft: string;
 /** The settings of a sign-in that most servers never need: your own app (client ID and secret), the
  * callback port, the scopes, and where the sign-in server's metadata is. They open by themselves
  * when one is set. A server that sends its own Authorization header has none. */
-export function SignInSettings({ mcp, onChange }: { mcp: McpEntry; onChange: (m: McpEntry) => void }) {
+export function SignInSettings({ draft, agentId, mcp, onChange }: { draft: string; agentId: string; mcp: McpEntry; onChange: (m: McpEntry) => void }) {
   const oauth = mcp.oauth ?? {};
+  const scope = useStore((s) => s.materialized) ? "draft" : "family"; // a saved family has no draft folder until it is edited
+  const [shown, setShown] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const latest = useRef({ mcp, onChange });
+  latest.current = { mcp, onChange }; // what the answer is applied to
+  /** The secret is stored, and this editor has not seen it. */
+  const keeps = Boolean(mcp.oauthClientSecretStored) && mcp.oauthClientSecretValue === undefined;
+  async function toggle() {
+    if (shown) return setShown(false);
+    if (keeps) { // a stored value is fetched before it is shown
+      try { const got = await askMcpValues(scope, draft, agentId, mcp.id); latest.current.onChange(withMcpValues(latest.current.mcp, got)); setProblem(null); }
+      catch (e) { setProblem((e as Error).message); return; }
+    }
+    setShown(true);
+  }
   const set = (next: NonNullable<McpEntry["oauth"]>) => onChange({ ...mcp, oauth: next });
   const anySet = Boolean(oauth.clientId || oauth.callbackPort || oauth.scopes || oauth.authServerMetadataUrl);
   const [open, setOpen] = useState(anySet);
@@ -96,8 +113,15 @@ export function SignInSettings({ mcp, onChange }: { mcp: McpEntry; onChange: (m:
           <label>Client secret
             <InfoTip text="The secret of that app, if it has one. It stays on this device, in your keys folder, and is never published." />
           </label>
-          <input className="input mono" type="password" autoComplete="off" placeholder="Leave empty if the app has none" value={mcp.oauthClientSecretValue ?? ""}
-            onChange={(e) => onChange({ ...mcp, oauthClientSecretValue: e.target.value })} />
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <input className={`input mono${keeps ? " stored" : ""}`} type={shown ? "text" : "password"} autoComplete="off" spellCheck={false}
+              placeholder={keeps ? STORED : "Leave empty if the app has none"} title={keeps ? STORED : undefined} value={mcp.oauthClientSecretValue ?? ""}
+              onChange={(e) => onChange({ ...mcp, oauthClientSecretValue: e.target.value })} />
+            <button type="button" className="btn ghost icon" style={{ width: 26, height: 26 }} title={shown ? "Hide value" : "Show value"} onClick={() => void toggle()}>
+              {shown ? <EyeOff size={13} /> : <Eye size={13} />}
+            </button>
+          </div>
+          {problem && <p className="issue error">{problem}</p>}
         </div>
       )}
 

@@ -328,9 +328,26 @@ def test_a_new_draft_of_a_saved_family_starts_with_its_values(client, home) -> N
     draft_with_headers(client, home, {"clientHeaders": {"Authorization": "one"}})
     save(client)
     r = client.post("/api/drafts", json={"kind": "family", "name": NAME})
-    assert r.json()["secrets"]["mcps"]["lead"]["jira"]["clientHeaders"] == {
-        "Authorization": "one"
-    }
+    assert r.json()["stored"]["mcps"]["lead"]["jira"]["clientHeaders"] == [
+        "Authorization"
+    ]
+    got = client.post(f"/api/values/draft/{NAME}/lead/mcps/jira").json()
+    assert got["clientHeaders"] == {"Authorization": "one"}
+
+
+def test_a_family_saves_without_the_editor_ever_holding_its_values(
+    client, home
+) -> None:
+    draft_with_headers(client, home, {"clientHeaders": {"Authorization": "one"}})
+    done(save(client))
+    client.post("/api/drafts", json={"kind": "family", "name": NAME})  # opened to edit
+    body = client.get(DRAFT).json()
+    assert body["stored"]["mcps"]["lead"]["jira"]["clientHeaders"] == ["Authorization"]
+    # the editor sends back what it knows, which is no value at all: the stored one is kept
+    sent = {"family": body["family"], "prompts": body["prompts"]}
+    assert client.put(DRAFT, json=sent).status_code == 200
+    done(save(client))  # nothing is missing, so the save is not refused
+    assert saved_values(home)["clientHeaders"] == {"Authorization": "one"}
 
 
 def test_editing_a_draft_does_not_change_the_saved_familys_values(client, home) -> None:
@@ -339,9 +356,8 @@ def test_editing_a_draft_does_not_change_the_saved_familys_values(client, home) 
     client.post("/api/drafts", json={"kind": "family", "name": NAME})
     edit_values(client, {"clientHeaders": {"Authorization": "two"}})
     assert saved_values(home)["clientHeaders"] == {"Authorization": "one"}
-    assert client.get(f"/api/families/{NAME}").json()["secrets"]["mcps"]["lead"][
-        "jira"
-    ]["clientHeaders"] == {"Authorization": "one"}
+    saved = client.post(f"/api/values/family/{NAME}/lead/mcps/jira").json()
+    assert saved["clientHeaders"] == {"Authorization": "one"}
 
 
 def test_saving_replaces_the_values_even_when_only_a_value_changed(
@@ -394,7 +410,10 @@ def test_skill_values_are_kept_flat_in_the_keys_folder(client, home) -> None:
     assert json.loads(path.read_text()) == {"GITHUB_TOKEN": "ghp_s3cret"}
     assert oct(path.stat().st_mode & 0o777) == "0o600"
     assert "ghp_s3cret" not in (home / "drafts" / NAME / "family.json").read_text()
-    got = client.get(DRAFT).json()["secrets"]["skills"]["lead"]["lint"]
+    r = client.get(DRAFT)
+    assert r.json()["stored"]["skills"]["lead"]["lint"] == ["GITHUB_TOKEN"]
+    assert "ghp_s3cret" not in r.text
+    got = client.post(f"/api/values/draft/{NAME}/lead/skills/lint").json()
     assert got == {"GITHUB_TOKEN": "ghp_s3cret"}
 
 
