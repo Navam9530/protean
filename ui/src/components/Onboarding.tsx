@@ -46,7 +46,7 @@ export default function Onboarding() {
             <p className="lead">Contacting GitHub…</p>
           ) : login.state === "pending" ? (
             <>
-              {/* Step 6 of a sign-in (see src/protean/modules/auth/login.py): the code, and where the person enters it (step 7) */}
+              {/* Step 6 of a sign-in (see src/protean/modules/account/github_login.py): the code, and where the person enters it (step 7) */}
               <p className="lead">Open GitHub and enter this code to approve Protean.</p>
               <div className="user-code">
                 {login.userCode}

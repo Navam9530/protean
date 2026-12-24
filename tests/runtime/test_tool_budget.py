@@ -4,12 +4,10 @@ import asyncio
 
 import pytest
 
-from protean.configuration import store as configuration_store
-from protean.configuration.schemas import AgentConfig
 from protean.core.errors import AppError
 from protean.family.schemas import Family
 from protean.runtime import tool_budget
-from protean.runtime.mcp import Described
+from protean.runtime.mcp.client import Described
 
 FAMILY = Family.model_validate(
     {
@@ -44,11 +42,8 @@ def run(listed: tool_budget.Listed) -> list:
 
 def test_an_agent_is_given_its_own_tools_and_its_servers(home) -> None:
     lead = FAMILY.agents
-    settings = configuration_store.resolve(
-        "me_crew", "lead", AgentConfig(), has_skills=False
-    )
     listed = {("lead", "docs"): [Described(n, "", {}) for n in ("find", "drop")]}
-    names = [t["name"] for t in tool_budget.definitions(lead, settings, listed)]
+    names = [t["name"] for t in tool_budget.definitions(lead, True, listed)]
     assert names == [
         "spawn",
         "fork",

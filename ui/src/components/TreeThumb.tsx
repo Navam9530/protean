@@ -1,27 +1,26 @@
 import { useId, useMemo } from "react";
+import type { TreeNode } from "../backend";
 import type { Agent } from "../types/family";
 import { NODE_H, NODE_W, layout, walk } from "../state/tree";
-import { guessColor, useConfiguration } from "../state/configuration";
 
-/** A small galaxy of a family's agent tree, drawn from family.json as the backend lists it: the root is a sun, every other agent
+/** A small galaxy of a family's agent tree, as the home screen is sent it: the root is a sun, every other agent
  *  a planet of the colour it has on the canvas, with the same tidy layout. */
-export default function TreeThumb({ family, name }: { family: Record<string, any>; name: string }) {
-  const colors = useConfiguration((s) => s.colors[name]);
+export default function TreeThumb({ tree }: { tree: TreeNode }) {
   const sun = useId(); // each picture has its own gradient, so two pictures never share an id
   const { items, parents } = useMemo(() => {
-    const root = structuredClone(family.agents) as Agent;
-    walk(root, (a) => { a["sub-agents"] ??= []; a.position = { x: 0, y: 0 }; });
+    const root = structuredClone(tree) as unknown as Agent & TreeNode;
+    walk(root, (a) => { a.position = { x: 0, y: 0 }; });
     layout(root); // the same tidy layout as the canvas
     const items: Agent[] = [];
     const parents = new Map<string, Agent>();
     walk(root, (a, p) => { items.push(a); if (p) parents.set(a.id, p); });
     return { items, parents };
-  }, [family]);
+  }, [tree]);
 
   const xs = items.map((a) => a.position.x), ys = items.map((a) => a.position.y);
   const minX = Math.min(...xs), minY = Math.min(...ys);
   const w = Math.max(...xs) - minX + NODE_W, h = Math.max(...ys) - minY + NODE_H;
-  const pad = 14 + NODE_H * 0.65; // room for the glow of the sun
+  const pad = 14 + NODE_H; // a margin round the planets, and room for the glow of the sun
   const centre = (a: Agent) => ({ x: a.position.x - minX + NODE_W / 2, y: a.position.y - minY + NODE_H / 2 });
   return (
     <svg className="thumb" viewBox={`${-pad} ${-pad} ${w + pad * 2} ${h + pad * 2}`} preserveAspectRatio="xMidYMid meet">
@@ -44,12 +43,13 @@ export default function TreeThumb({ family, name }: { family: Record<string, any
         if (i === 0) {
           return (
             <g key={a.id}>
-              <circle cx={x} cy={y} r={NODE_H * 2.2} fill={`url(#${sun})`} />
+              {/* it fades to nothing at the nearest edge the picture can have, so it is never cut */}
+              <circle cx={x} cy={y} r={pad + NODE_H / 2} fill={`url(#${sun})`} />
               <circle cx={x} cy={y} r={NODE_H * 0.63} fill="#fff3d6" />
             </g>
           );
         }
-        const color = colors?.[a.id] || guessColor(a.id), r = NODE_H * 0.45;
+        const color = (a as Agent & { color: string }).color, r = NODE_H * 0.45;
         return (
           <g key={a.id}>
             <circle cx={x} cy={y} r={r * 1.7} fill={color} fillOpacity={0.24} />

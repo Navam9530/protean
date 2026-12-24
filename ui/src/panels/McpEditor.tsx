@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Plug, Plus, Trash2, X } from "lucide-react";
-import { askMcpValues, uploadItem } from "../backend";
+import { askMcpEnv, askMcpHeader, uploadItem } from "../backend";
 import { skippedNote } from "../api";
 import { useStore } from "../state/store";
 import { findAgent } from "../state/tree";
 import { slugify } from "../state/family";
-import { unseenMcp, withMcpValues } from "../state/values";
 import { mark, ofField, ofItem, worst } from "../state/issues";
 import { RUNTIME_INFO } from "../backend";
-import { useAgentConfig } from "../state/configuration";
 import { useDraft } from "../state/useDraft";
 import type { McpEntry } from "../types/family";
 import type { Issue } from "../types/issue";
@@ -29,8 +27,8 @@ const FIELDS = ["id", "transport", "command", "args", "url", "clientHeaders", "s
  * how a client connects to it, and which of its tools the agent may use. `issues` are the backend's
  * complaints about this server: it opens (and turns red) when one stops a save, and each field they
  * name is marked. */
-function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }: {
-  draft: string; agentId: string; mcp: McpEntry; startOpen: boolean; issues: Issue[]; onChange: (m: McpEntry) => void; onRemove: () => void;
+function McpCard({ draft, agentId, mcp, others, startOpen, issues, onChange, onRemove }: {
+  draft: string; agentId: string; mcp: McpEntry; others: string[]; startOpen: boolean; issues: Issue[]; onChange: (m: McpEntry) => void; onRemove: () => void;
 }) {
   const focus = useStore((s) => s.focus);
   const scope = useStore((s) => s.materialized) ? "draft" : "family"; // a saved family has no draft folder until it is edited
@@ -43,16 +41,9 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
     if (focus?.kind === "mcp" && focus.agentId === agentId && focus.itemId === mcp.id) { setOpen(true); card.current?.scrollIntoView({ block: "nearest" }); }
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const at = (field: string, name?: string) => ofField(issues, field, name);
-  const latest = useRef({ mcp, onChange });
-  latest.current = { mcp, onChange };
-  /** The values are kept under the server's id: fetch the ones not seen yet, so that they follow a new id. */
-  function adopt() {
-    if (!unseenMcp(mcp)) return;
-    askMcpValues(scope, draft, agentId, mcp.id).then((got) => latest.current.onChange(withMcpValues(latest.current.mcp, got)), () => undefined);
-  }
-  /** What the editors of the two lists ask for: the stored values of this server. */
-  const ask = () => askMcpValues(scope, draft, agentId, mcp.id);
-
+  const [idText, setIdText] = useState(mcp.id); // the server is renamed when the field is left
+  const [idErr, setIdErr] = useState(false);
+  useEffect(() => { setIdText(mcp.id); setIdErr(false); }, [mcp.id]);
   /** Upload the folder first, then name it in the server (autosave writes family.json). The folder's
    * name is the folder's name in the family: choosing the same name replaces it, and servers may share one. */
   async function pick(files: File[]) {
@@ -66,8 +57,8 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
       const out = await uploadItem(draft, agentId, "mcps", cwd, files);
       setUploaded(`${out.files} files uploaded. ${skippedNote(out.skipped)}`.trim());
       const now = findAgent(useStore.getState().draft!.agents, agentId)?.mcps ?? [];
+      useStore.getState().setIssues(out.issues); // the folder is there now
       useStore.getState().updateAgent(agentId, { mcps: now.map((m) => (m.id === mcp.id ? { ...m, cwd } : m)) });
-      void useStore.getState().refreshIssues(); // the folder is there now
     } catch (e) { setProblem((e as Error).message); }
     setBusy(false);
   }
@@ -75,15 +66,17 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
   const stdio = !external && mcp.transport === "stdio";
 
   const setManaged = (m: "harness" | "external") => {
+    if (m === mcp.managedBy) return; // switching rewrites the server: not for the one that is on
     if (m === "external") {
-      onChange({ id: mcp.id, managedBy: "external", url: mcp.url ?? "", clientHeaders: mcp.clientHeaders ?? [], clientHeaderValues: mcp.clientHeaderValues ?? {}, clientHeaderStored: mcp.clientHeaderStored, disabledTools: mcp.disabledTools, toolAliases: mcp.toolAliases });
+      onChange({ id: mcp.id, key: mcp.key, clientHeaderOrigin: mcp.clientHeaderOrigin, managedBy: "external", timeout: mcp.timeout, url: mcp.url ?? "", clientHeaders: mcp.clientHeaders ?? [], clientHeaderValues: mcp.clientHeaderValues ?? {}, clientHeaderStored: mcp.clientHeaderStored, disabledTools: mcp.disabledTools, toolAliases: mcp.toolAliases });
     } else {
-      onChange({ ...mcp, managedBy: "harness", transport: "http", command: mcp.command ?? "", url: mcp.url ?? "", clientHeaders: mcp.clientHeaders ?? [], clientHeaderValues: mcp.clientHeaderValues ?? {}, serverEnv: [], serverEnvValues: {}, serverEnvStored: [] });
+      onChange({ ...mcp, managedBy: "harness", transport: editor.newHarnessMcp.transport, command: mcp.command ?? editor.newHarnessMcp.command, url: mcp.url ?? "", clientHeaders: mcp.clientHeaders ?? [], clientHeaderValues: mcp.clientHeaderValues ?? {}, serverEnv: [], serverEnvValues: {}, serverEnvStored: [], serverEnvOrigin: {} });
     }
   };
   const setTransport = (t: "http" | "stdio") => {
+    if (t === mcp.transport) return;
     const next: McpEntry = { ...mcp, transport: t };
-    if (t === "stdio") { delete next.url; delete next.clientHeaders; delete next.clientHeaderValues; delete next.clientHeaderStored; }
+    if (t === "stdio") { delete next.url; delete next.clientHeaders; delete next.clientHeaderValues; delete next.clientHeaderStored; delete next.clientHeaderOrigin; }
     else { next.url = next.url ?? ""; next.clientHeaders = next.clientHeaders ?? []; next.clientHeaderValues = next.clientHeaderValues ?? {}; }
     onChange(next);
   };
@@ -91,13 +84,8 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
   const setAliases = (rows: [string, string][]) => onChange({ ...mcp, toolAliases: rows.length ? Object.fromEntries(rows) : undefined });
   const args = mcp.args ?? [];
   const setArgs = (next: string[]) => onChange({ ...mcp, args: next });
-  const { eff, update } = useAgentConfig(draft, agentId);
-  const timeout = useDraft(eff?.mcpTimeouts[mcp.id], (text) => {
-    const mcpTimeouts = { ...eff?.mcpTimeouts };
-    if (text) mcpTimeouts[mcp.id] = Number(text);
-    else delete mcpTimeouts[mcp.id];
-    return update({ mcpTimeouts });
-  });
+  const editor = useStore((s) => s.editor)!;
+  const timeout = useDraft(mcp.timeout, (text) => onChange({ ...mcp, timeout: text ? Math.trunc(Number(text)) : undefined }));
 
   return (
     <div className={`mcp ${mark(issues)}`} ref={card}>
@@ -116,7 +104,18 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
           <div className="sect first">General</div>
           <div className={`field ${mark(at("id"))}`}>
             <label>ID <Req /></label>
-            <input className={`input mono ${mark(at("id"))}`} value={mcp.id} onFocus={adopt} onChange={(e) => onChange({ ...mcp, id: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })} />
+            <input className={`input mono ${idErr ? "error" : mark(at("id"))}`} value={idText}
+              onChange={(e) => {
+                const v = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+                setIdText(v);
+                setIdErr(!/^[a-z0-9][a-z0-9-]*$/.test(v) || others.includes(v));
+              }}
+              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+              onBlur={() => {
+                if (idErr) { setIdText(mcp.id); setIdErr(false); }
+                else if (idText !== mcp.id) onChange({ ...mcp, id: idText });
+              }} />
+            {idErr && <p className="hint" style={{ color: "var(--danger)" }}>IDs must be unique, lowercase letters, digits or dashes.</p>}
             <Issues list={at("id")} />
           </div>
           <div className="field">
@@ -167,8 +166,8 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
                 <label>Environment variables
                   <InfoTip text="Set in the server's environment. The names go into family.json. The values stay on this device, in your keys folder, and are never published." />
                 </label>
-                <KeyValueEditor names={mcp.serverEnv ?? []} values={mcp.serverEnvValues ?? {}} stored={mcp.serverEnvStored} ask={() => ask().then((v) => v.serverEnv)} namePlaceholder="JIRA_TOKEN" valuePlaceholder="value" issues={at("serverEnv")}
-                  onChange={(serverEnv, serverEnvValues) => onChange({ ...mcp, serverEnv, serverEnvValues })} />
+                <KeyValueEditor names={mcp.serverEnv ?? []} values={mcp.serverEnvValues ?? {}} stored={mcp.serverEnvStored} origin={mcp.serverEnvOrigin} ask={(key) => askMcpEnv(draft, agentId, mcp.id, key)} namePlaceholder="JIRA_TOKEN" valuePlaceholder="value" issues={at("serverEnv")}
+                  onChange={(serverEnv, serverEnvValues, serverEnvStored, serverEnvOrigin) => onChange({ ...mcp, serverEnv, serverEnvValues, serverEnvStored, serverEnvOrigin })} />
               </div>
               <div className={`field ${mark(at("cwd"))}`}>
                 <label>Folder
@@ -204,8 +203,8 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
                 <label>Client headers
                   <InfoTip text="Headers Protean sends with every request, such as an API key. The names go into family.json. The values stay on this device, in your keys folder, and are never published." />
                 </label>
-                <KeyValueEditor names={mcp.clientHeaders ?? []} values={mcp.clientHeaderValues ?? {}} stored={mcp.clientHeaderStored} ask={() => ask().then((v) => v.clientHeaders)} namePlaceholder="Authorization" valuePlaceholder="Bearer …" issues={at("clientHeaders")}
-                  onChange={(clientHeaders, clientHeaderValues) => onChange({ ...mcp, clientHeaders, clientHeaderValues })} />
+                <KeyValueEditor names={mcp.clientHeaders ?? []} values={mcp.clientHeaderValues ?? {}} stored={mcp.clientHeaderStored} origin={mcp.clientHeaderOrigin} ask={(key) => askMcpHeader(draft, agentId, mcp.id, key)} namePlaceholder="Authorization" valuePlaceholder="Bearer …" issues={at("clientHeaders")}
+                  onChange={(clientHeaders, clientHeaderValues, clientHeaderStored, clientHeaderOrigin) => onChange({ ...mcp, clientHeaders, clientHeaderValues, clientHeaderStored, clientHeaderOrigin })} />
               </div>
 
               <div className="sect">Authentication</div>
@@ -248,11 +247,12 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
           </div>
 
           <div className="sect">Runtime <span>this device only</span></div>
-          <div className="field" style={{ marginBottom: 0 }}>
+          <div className={`field ${mark(at("timeout"))}`} style={{ marginBottom: 0 }}>
             <label>Tool call timeout (seconds)
               <InfoTip text={`How long this device waits for one of this server's tools to answer. ${RUNTIME_INFO}`} />
             </label>
-            <input className={`input${timeout.value ? "" : " stored"}`} type="number" min={1} placeholder="120" {...timeout} />
+            <input className={`input${timeout.value ? "" : " stored"}`} type="number" min={1} placeholder={String(editor.runtime.mcpTimeoutSeconds)} {...timeout} />
+            <Issues list={at("timeout")} />
           </div>
         </div>
       )}
@@ -261,6 +261,7 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
 }
 
 export default function McpEditor({ draft, agentId, value, issues, onChange }: { draft: string; agentId: string; value: McpEntry[]; issues: Issue[]; onChange: (v: McpEntry[]) => void }) {
+  const template = useStore((s) => s.editor)!.newMcp;
   const [added, setAdded] = useState<number | null>(null); // a server just added opens so it can be set up; the rest start collapsed, unless one has an error
   return (
     <>
@@ -271,13 +272,13 @@ export default function McpEditor({ draft, agentId, value, issues, onChange }: {
       </div>
       {value.length === 0 && <p className="hint" style={{ marginTop: 0 }}>No MCP servers yet.</p>}
       {value.map((m, i) => {
-        const mine = ofItem(issues, "mcp", m.id);
+        const mine = [...ofItem(issues, "mcp", m.id), ...ofItem(issues, "settings", m.id)];
         return (
-          <McpCard key={i} draft={draft} agentId={agentId} mcp={m} issues={mine} startOpen={i === added || worst(mine) === "error"}
+          <McpCard key={m.key ?? i} draft={draft} agentId={agentId} mcp={m} others={value.filter((_, j) => j !== i).map((o) => o.id)} issues={mine} startOpen={i === added || worst(mine) === "error"}
             onChange={(n) => onChange(value.map((x, j) => (j === i ? n : x)))} onRemove={() => onChange(value.filter((_, j) => j !== i))} />
         );
       })}
-      <button className="btn" onClick={() => { setAdded(value.length); onChange([...value, { id: `mcp-${value.length + 1}`, managedBy: "external", url: "", clientHeaders: [] }]); }}>
+      <button className="btn" onClick={() => { setAdded(value.length); onChange([...value, { ...template, key: crypto.randomUUID(), id: `${template.id}-${value.length + 1}`, clientHeaders: [...template.clientHeaders] }]); }}>
         <Plus size={14} /> Add MCP server
       </button>
     </>

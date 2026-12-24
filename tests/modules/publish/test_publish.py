@@ -8,8 +8,9 @@ import httpx2_respx
 import pytest
 from helpers import good_files, make_import, parse_events
 
+from protean.core import profile
 from protean.family import published
-from protean.identity import profile, tokens
+from protean.github import tokens
 
 NAME = "me_code-crew"
 API = "https://api.github.com"
@@ -182,7 +183,6 @@ def test_a_first_publish_creates_the_repo_and_everything_in_it(client, gh) -> No
         "commit": "c2",
         "tag": "v0.1.0",
         "familyVersion": "0.1.0",
-        "listed": True,
     }
     assert g.created == {
         "name": "code-crew",
@@ -275,13 +275,10 @@ def test_a_tag_protean_did_not_publish_is_never_reused(client, gh) -> None:
     assert g.blobs == {} and g.commit == {}
 
 
-def test_a_repo_that_lost_the_marketplace_topic_is_pushed_but_not_re_listed(
-    client, gh
-) -> None:
-    g = gh(topics=["protean"])
-    result = done(publish(client))
-    assert result["listed"] is False
-    assert g.topics is None  # never added without the user's say-so
+def test_publishing_adds_back_a_topic_that_was_removed(client, gh) -> None:
+    g = gh(topics=["protean", "mine"])
+    done(publish(client))
+    assert g.topics == ["protean", "mine", "agents-marketplace"]
 
 
 # ---- refusals ---------------------------------------------------------------------------
@@ -374,7 +371,7 @@ def test_the_form_of_an_unknown_family_is_404(client) -> None:
 
 # ---- what was last published ------------------------------------------------------------
 def summary(client) -> dict:
-    (item,) = client.get("/api/families").json()
+    (item,) = client.get("/api/families").json()["families"]
     return item
 
 
@@ -398,7 +395,7 @@ def test_deleting_the_family_forgets_what_was_published(client, gh) -> None:
     assert published.version(NAME) is None
 
 
-# ---- unpublish and list again --------------------------------------------------------------
+# ---- unpublish, and publish again --------------------------------------------------------------
 def test_unpublish_removes_only_the_marketplace_topic(client, gh) -> None:
     g = gh()
     done(publish(client))
@@ -411,20 +408,12 @@ def test_unpublish_removes_only_the_marketplace_topic(client, gh) -> None:
     )  # still published, just unlisted
 
 
-def test_listing_again_adds_the_topic_back(client, gh) -> None:
+def test_publishing_again_lists_it_again(client, gh) -> None:
     g = gh(topics=["protean"])
+    client.delete(f"/api/families/{NAME}/publish")
     done(publish(client))
-    assert summary(client)["listed"] is False
-    r = client.post(f"/api/families/{NAME}/publish/topic")
-    assert r.json() == {"listed": True}
     assert g.topics == ["protean", "agents-marketplace"]
     assert summary(client)["listed"] is True
-
-
-def test_listing_a_repo_already_listed_changes_nothing(client, gh) -> None:
-    g = gh()
-    assert client.post(f"/api/families/{NAME}/publish/topic").json() == {"listed": True}
-    assert g.topics is None
 
 
 def test_unpublish_never_touches_a_repo_made_elsewhere(client, gh) -> None:
@@ -445,7 +434,7 @@ def test_unpublish_needs_the_owner(client, gh) -> None:
     profile.set_github("someone", None)
     assert client.delete(f"/api/families/{NAME}/publish").status_code == 403
     tokens.delete_token()
-    assert client.post(f"/api/families/{NAME}/publish/topic").status_code in (401, 403)
+    assert client.delete(f"/api/families/{NAME}/publish").status_code in (401, 403)
 
 
 # ---- the repo's About text ------------------------------------------------------------------

@@ -1,43 +1,38 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, ExternalLink, ShieldCheck } from "lucide-react";
 import { stream } from "../api";
-import { getFamilyFiles, listAgain, unpublish, type FamilyFiles } from "../backend";
+import { getFamilyFiles, unpublish, type FamilyFiles } from "../backend";
 import { StageList, useRun } from "./Progress";
 
-interface Published { url: string; commit: string; tag: string; familyVersion: string; listed: boolean }
+interface Published { url: string; commit: string; tag: string; familyVersion: string }
 type Choice = "keep" | "mit" | "apache-2.0";
 const LICENSE_NAMES = { mit: "MIT", "apache-2.0": "Apache 2.0", other: "a custom license" } as const;
 
-/** Whether the published repo is in the marketplace, and the two things the user can do about it. */
-function Listing({ name, listed, onChange }: { name: string; listed: boolean; onChange: (listed: boolean) => void }) {
+/** A published repo that is in the marketplace, and how to take it out. */
+function Listing({ name, onUnpublished }: { name: string; onUnpublished: () => void }) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function change(job: () => Promise<{ listed: boolean }>) {
+  async function remove() {
     setBusy(true); setError(null);
-    try { onChange((await job()).listed); setAsking(false); }
-    catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+    try { await unpublish(name); onUnpublished(); }
+    catch (e) { setError((e as Error).message); setBusy(false); }
   }
 
   return (
     <div className="listing">
       <div className="listing-row">
-        <span>{listed ? "Listed in the marketplace" : "Not listed in the marketplace"}</span>
-        {listed ? (
-          !asking && <button className="btn" onClick={() => setAsking(true)}>Unpublish</button>
-        ) : (
-          <button className="btn" disabled={busy} onClick={() => void change(() => listAgain(name))}>{busy ? "Listing…" : "List in the marketplace"}</button>
-        )}
+        <span>Listed in the marketplace</span>
+        {!asking && <button className="btn" onClick={() => setAsking(true)}>Unpublish</button>}
       </div>
       {asking && (
         <div className="notice">
           Unpublishing removes the “agents-marketplace” topic, so people can no longer find this family in the marketplace.
-          The repository, its history and your local family stay as they are, and you can list it again any time.
+          The repository, its history and your local family stay as they are, and publishing again lists it.
           <div className="dialog-actions" style={{ marginTop: 10 }}>
             <button className="btn" onClick={() => setAsking(false)}>Keep it listed</button>
-            <button className="btn primary" disabled={busy} onClick={() => void change(() => unpublish(name))}>{busy ? "Unpublishing…" : "Unpublish"}</button>
+            <button className="btn primary" disabled={busy} onClick={() => void remove()}>{busy ? "Unpublishing…" : "Unpublish"}</button>
           </div>
         </div>
       )}
@@ -94,7 +89,7 @@ export default function PublishDialog({ name, listed: initiallyListed, onClose }
                   Pushes <b>{name}</b> to <b>github.com/{name.replace("_", "/")}</b> as a new commit, so earlier versions stay in its history.
                   The first time, Protean creates the repository.
                 </p>
-                {listed !== null && <Listing name={name} listed={listed} onChange={setListed} />}
+                {listed && <Listing name={name} onUnpublished={() => setListed(false)} />}
                 <div className="field">
                   <label>License</label>
                   <select className="select" value={license} onChange={(e) => setLicense(e.target.value as Choice)}>
@@ -102,6 +97,7 @@ export default function PublishDialog({ name, listed: initiallyListed, onClose }
                     <option value="mit">MIT</option>
                     <option value="apache-2.0">Apache 2.0</option>
                   </select>
+                  {!files.license && license === "keep" && <p className="kv-missing">No LICENSE file: the terms for reusing this family are unclear.</p>}
                 </div>
                 <div className="field">
                   <label>About</label>
@@ -110,6 +106,7 @@ export default function PublishDialog({ name, listed: initiallyListed, onClose }
                 <div className="field">
                   <label>README</label>
                   <textarea className="textarea mono" rows={8} value={readme} placeholder="Describe what this family does (optional)" onChange={(e) => setReadme(e.target.value)} />
+                  {!readme.trim() && <p className="kv-missing">No README: there is no description of what this family does.</p>}
                 </div>
                 <div className="notice"><ShieldCheck size={13} style={{ verticalAlign: -2 }} /> Protean can only create or update repositories. It never deletes anything on GitHub and never asks for permission to.</div>
               </>
@@ -128,7 +125,6 @@ export default function PublishDialog({ name, listed: initiallyListed, onClose }
                 <a href={result.url} target="_blank" rel="noreferrer">Open on GitHub <ExternalLink size={11} /></a>
               </p>
             )}
-            {result && !result.listed && <Listing name={name} listed={false} onChange={(l) => setResult({ ...result, listed: l })} />}
             {run.error && <p className="hint">Nothing on this device changed. Fix the problem and publish again.</p>}
             <div className="dialog-actions">
               <button className="btn primary" disabled={!finished} onClick={onClose}>{result ? "Done" : "Close"}</button>

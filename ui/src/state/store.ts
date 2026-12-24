@@ -1,8 +1,8 @@
 import { create } from "zustand";
 import { ApiError } from "../api";
 import * as backend from "../backend";
-import type { DraftOut, DraftSummary, FamilySummary } from "../backend";
-import type { Agent, Family } from "../types/family";
+import type { AgentInfo, Bump, ConnectionChoice, FamilyOut, DraftSummary, Editor, FamilySummary, SignIns, SignInStatus, Suggestions } from "../backend";
+import type { Agent, AgentSettings, Family } from "../types/family";
 import type { Issue } from "../types/issue";
 import { useTools } from "./tools";
 import { findAgent, inSubtree, layout, uniqueId, newAgent, walk } from "./tree";
@@ -41,16 +41,22 @@ interface State {
   issues: Issue[];
   /** Where a click on an issue took the person: the panels open that tab and item. `n` makes a second click count. */
   focus: (Issue & { n: number }) | null;
+  /** What each agent runs with, by id, and the backend's defaults: see backend.ts. */
+  info: Record<string, AgentInfo>;
+  editor: Editor | null;
+  defaultBump: Bump | null;
+  connections: ConnectionChoice[]; // to choose from, as they were when the family was opened
+  suggestions: Suggestions; // model names
+  signIns: SignIns;
   canUndo: boolean;
   canRedo: boolean;
   refresh: () => Promise<void>;
   createBlank: (repo: string) => Promise<void>;
   openFamily: (name: string) => Promise<void>;
-  openDraft: (name: string) => Promise<void>;
   /** Show a draft the backend just returned (a new draft). The undo history starts again. */
-  adopt: (out: DraftOut) => Promise<void>;
+  adopt: (out: FamilyOut) => Promise<void>;
   /** Show the result of a merge as one more step: it can be undone. */
-  adoptMerged: (out: DraftOut) => Promise<void>;
+  adoptMerged: (out: FamilyOut) => Promise<void>;
   undo: () => void;
   redo: () => void;
   reload: () => Promise<void>;
@@ -66,10 +72,13 @@ interface State {
   setFocus: (issue: Issue | null) => void;
   /** Mark problems that only a save finds (a server that did not answer) on the canvas and in the panels. The next autosave replaces them: after an edit they may be out of date. */
   showIssues: (found: Issue[]) => void;
-  /** Ask the backend for the draft's issues again (after an upload, which changes its folders). */
-  refreshIssues: () => Promise<void>;
+  /** Take the issues an upload or a sign-in answered with: they changed the draft's folders. */
+  setIssues: (issues: Issue[]) => void;
+  setSignIn: (agentId: string, mcpId: string, status: SignInStatus) => void;
   addChild: (parentId: string) => void;
   updateAgent: (id: string, p: Partial<Agent>) => void;
+  /** Change this device's settings of an agent; a field given as undefined goes back to its default. */
+  setRuntime: (id: string, patch: AgentSettings) => void;
   /** Write prompts that the program wrote itself (see promptSync.ts), by agent id. Not an undo step of
    * its own: it belongs to the edit that made it necessary. */
   setPrompts: (prompts: Record<string, string>) => void;
@@ -80,6 +89,7 @@ interface State {
 }
 
 let timer: ReturnType<typeof setTimeout> | undefined;
+let onDisk: Family | null = null; // the draft as the backend last had it: renames are told against it
 let sending: Promise<void> | null = null;
 let creating: Promise<void> | null = null;
 // Undo history: whole-draft snapshots. Skill, MCP and hook folders are not in them: a removed item only
@@ -121,6 +131,8 @@ export const useStore = create<State>()((set, get) => {
     const d = clone(s.draft);
     fn(d.agents, d);
     layout(d.agents);
+    // Looking is not editing: the same document is not saved, makes no undo step and no draft.
+    if (JSON.stringify(d) === JSON.stringify(s.draft)) return;
     remember(s, key);
     changed(d, key === undefined);
     editListeners.forEach((listen) => listen(s.draft!, d, key === undefined));
@@ -141,7 +153,7 @@ export const useStore = create<State>()((set, get) => {
     const name = get().draft?.name;
     if (!name || get().materialized) return Promise.resolve(); // nothing to create
     creating ??= backend.createDraft({ kind: "family", name })
-      .then((out) => { set({ materialized: true, baseUpdatedAt: out.updatedAt }); })
+      .then((out) => { set({ materialized: true, baseUpdatedAt: out.updatedAt, info: out.agents, signIns: out.signIn, connections: out.connections, suggestions: out.models, defaultBump: out.defaultBump ?? null }); })
       .finally(() => { creating = null; });
     return creating;
   }
@@ -152,21 +164,37 @@ export const useStore = create<State>()((set, get) => {
       await materialize();
       const { draft, baseUpdatedAt } = get();
       if (!draft) return;
-      const { updatedAt, issues } = await backend.putDraft(draft.name, draft, baseUpdatedAt);
+      const { updatedAt, issues, agents, signIn: signIns } = await backend.putDraft(draft.name, draft, baseUpdatedAt, onDisk);
+      onDisk = draft;
       set((s) => s.draft === draft
-        ? { baseUpdatedAt: updatedAt, issues, dirty: false, autosave: "saved", autosaveError: null }
-        : { baseUpdatedAt: updatedAt, issues, autosave: "idle" }); // edited meanwhile: the next send follows
+        ? { baseUpdatedAt: updatedAt, issues, info: agents, signIns, dirty: false, autosave: "saved", autosaveError: null }
+        : { baseUpdatedAt: updatedAt, issues, info: agents, signIns, autosave: "idle" }); // edited meanwhile: the next send follows
+      keepColors(agents);
     } catch (e) {
       const conflict = e instanceof ApiError && e.code === "conflict";
       set({ autosave: conflict ? "conflict" : "error", autosaveError: (e as Error).message });
     }
   }
 
+  /** A new agent's colour is chosen by the backend: keep it on the agent, so that a new id does not
+   * change it. Not an edit of the person's: no undo step, nothing to send. */
+  function keepColors(agents: Record<string, AgentInfo>) {
+    const d = get().draft;
+    if (!d) return;
+    const lacks: string[] = [];
+    walk(d.agents, (a) => { if (!a.runtime?.color && agents[a.id]) lacks.push(a.id); });
+    if (!lacks.length) return;
+    const next = clone(d);
+    walk(next.agents, (a) => { if (lacks.includes(a.id)) a.runtime = { ...a.runtime, color: agents[a.id].color }; });
+    set({ draft: next });
+  }
+
   /** A draft from the backend has an `updatedAt`; a saved family opened for viewing has none yet. */
-  async function show(out: Omit<DraftOut, "updatedAt"> & { updatedAt?: number }, keepHistory = false) {
+  async function show(out: FamilyOut, keepHistory = false) {
     clearTimeout(timer);
     if (!keepHistory) { forget(); useTools.getState().forget(); } // another draft: the tool lists were of the one before
-    set({ draft: backend.toFamily(out), materialized: out.updatedAt !== undefined, baseUpdatedAt: out.updatedAt ?? null, dirty: false, autosave: "saved", autosaveError: null, selectedId: null, issues: out.issues ?? [], focus: null });
+    onDisk = backend.toFamily(out);
+    set({ draft: onDisk, materialized: out.updatedAt != null, baseUpdatedAt: out.updatedAt, dirty: false, autosave: "saved", autosaveError: null, selectedId: null, issues: out.issues ?? [], focus: null, info: out.agents, editor: out.editor, signIns: out.signIn, connections: out.connections, suggestions: out.models, defaultBump: out.defaultBump ?? null });
   }
 
   return {
@@ -182,22 +210,23 @@ export const useStore = create<State>()((set, get) => {
     selectedId: null,
     issues: [],
     focus: null,
+    info: {},
+    editor: null,
+    defaultBump: null,
+    connections: [],
+    suggestions: {},
+    signIns: {},
     canUndo: false,
     canRedo: false,
 
     refresh: async () => {
       try {
-        const [families, drafts] = await Promise.all([backend.listFamilies(), backend.listDrafts()]);
+        const { families, drafts } = await backend.listHome();
         set({ families, drafts, listError: null });
       } catch (e) { fail(e); }
     },
     createBlank: async (repo) => { await show(await backend.createDraft({ kind: "blank", repo })); },
-    openFamily: async (name) => {
-      // An edit in progress opens as it is; otherwise read the saved family and create nothing yet.
-      const editing = get().drafts.some((d) => d.name === name); // an edit in progress
-      await show(editing ? await backend.getDraft(name) : await backend.getFamily(name));
-    },
-    openDraft: async (name) => { await show(await backend.getDraft(name)); },
+    openFamily: async (name) => { await show(await backend.getFamily(name)); }, // the draft, when there is one
     adopt: (out) => show(out),
     adoptMerged: async (out) => {
       const before = get().draft;
@@ -214,7 +243,7 @@ export const useStore = create<State>()((set, get) => {
     },
     reload: async () => {
       const name = get().draft?.name;
-      if (name) await show(await backend.getDraft(name));
+      if (name) await show(await backend.getFamily(name));
     },
     flush: async () => {
       clearTimeout(timer);
@@ -248,24 +277,23 @@ export const useStore = create<State>()((set, get) => {
       const all = [...s.issues, ...fresh];
       return { issues: [...all.filter((i) => i.severity === "error"), ...all.filter((i) => i.severity !== "error")] };
     }),
-    refreshIssues: async () => {
-      const { draft, materialized } = get();
-      if (!draft || (materialized && !(await get().flush()))) return;
-      try { // a saved family that was not edited has no draft to ask about
-        set({ issues: materialized ? await backend.getIssues(draft.name) : (await backend.getFamily(draft.name)).issues });
-      } catch { /* the next autosave brings them */ }
-    },
+    setIssues: (issues) => set({ issues }),
+    setSignIn: (agentId, mcpId, status) => set((s) => ({ signIns: { ...s.signIns, [agentId]: { ...s.signIns[agentId], [mcpId]: status } } })),
     addChild: (parentId) => {
       let newId = "";
+      const template = get().editor?.newAgent;
+      if (!template) return;
       edit((root) => {
         const parent = findAgent(root, parentId);
         if (!parent) return;
-        newId = uniqueId(root, "agent");
-        parent["sub-agents"].push(newAgent(newId, newId));
+        newId = uniqueId(root, template.id);
+        const number = newId.slice(template.id.length); // the name is numbered as the id is
+        parent["sub-agents"].push(newAgent(newId, template.name + number, template.description));
       });
       if (newId) set({ selectedId: newId, focus: null });
     },
     updateAgent: (id, p) => edit((root) => { const a = findAgent(root, id); if (a) Object.assign(a, p); }, `${id}:${Object.keys(p).join(",")}`),
+    setRuntime: (id, patch) => edit((root) => { const a = findAgent(root, id); if (a) a.runtime = { ...a.runtime, ...patch }; }),
     setPrompts: (prompts) => {
       const s = get();
       if (!s.draft) return;
@@ -287,7 +315,8 @@ export const useStore = create<State>()((set, get) => {
       if (!root || childId === root.id) return false;
       const child = findAgent(root, childId);
       if (!child || !findAgent(root, parentId)) return false;
-      return !inSubtree(child, parentId); // no cycles, not onto itself
+      // no cycles, not onto itself, and not to the parent it has (which would only reorder)
+      return !inSubtree(child, parentId) && !findAgent(root, parentId)!["sub-agents"].some((c) => c.id === childId);
     },
     reparent: (childId, parentId) => {
       if (!get().canReparent(childId, parentId)) return;

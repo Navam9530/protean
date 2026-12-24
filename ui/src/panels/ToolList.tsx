@@ -77,7 +77,7 @@ export default function ToolList({ draft, agentId, mcp, onChange }: {
     const s = useStore.getState();
     // The server is asked about the draft as it is on disk: the edits go first.
     if (s.materialized && !(await s.flush())) { setWaiting(false); return; }
-    await reveal(s.materialized ? "draft" : "family", draft, agentId, mcp.id);
+    await reveal(draft, agentId, mcp.id);
     setWaiting(false);
   }
   const loading = waiting || listing?.state === "loading";

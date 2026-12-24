@@ -115,7 +115,27 @@ def value_issues(scope: values.Scope, name: str, family: dict) -> list[Issue]:
     ]
 
 
-def advice(family: dict, prompts: dict[str, str]) -> list[Issue]:
+def prompt_issues(family: dict, prompts: dict[str, str]) -> list[Issue]:
+    """Agents with no instructions: they stop a save (not an import, which only needs the file)."""
+    found: list[Issue] = []
+    for agent in agent_dicts(family):
+        agent_id = agent.get("id") if isinstance(agent.get("id"), str) else None
+        # The blocks Protean writes (sub-agents, tools, skills) are not instructions.
+        own = prompt_sections.without_blocks(prompts.get(agent_id or "") or "")
+        if not own.strip():
+            found.append(
+                Issue(
+                    severity="error",
+                    kind="agent",
+                    agent_id=agent_id,
+                    field="prompt",
+                    message="No prompt yet: the agent has no instructions.",
+                )
+            )
+    return found
+
+
+def advice(family: dict) -> list[Issue]:
     """Things worth fixing that do not stop a save."""
     found: list[Issue] = []
     for agent in agent_dicts(family):
@@ -134,10 +154,6 @@ def advice(family: dict, prompts: dict[str, str]) -> list[Issue]:
 
         if not str(agent.get("name") or "").strip():
             note("name", "Give it a name: a parent calls its sub-agents by name.")
-        # The blocks Protean writes (sub-agents, tools, skills) are not instructions.
-        own = prompt_sections.without_blocks(prompts.get(agent_id or "") or "")
-        if not own.strip():
-            note("prompt", "No prompt yet: the agent has no instructions.")
     for agent in agent_dicts(family):
         hooks = [h for h in agent.get("hooks") or [] if isinstance(h, dict)]
         shared = integrity.shared_groups(
@@ -170,7 +186,8 @@ def collect(
         *schema_issues(family),
         *file_issues(folder, family),
         *value_issues(scope, name, family),
-        *advice(family, prompts),
+        *prompt_issues(family, prompts),
+        *advice(family),
     ]
     unique = {
         (i.severity, i.kind, i.agent_id, i.item_id, i.field, i.name, i.message): i

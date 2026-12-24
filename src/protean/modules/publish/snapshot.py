@@ -9,8 +9,8 @@ from pathlib import Path
 
 from protean.core.sse import Event
 from protean.core.storage import write_text_atomic
-from protean.family import licenses
-from protean.integrations.github import repos
+from protean.github import repos
+from protean.modules.publish import licenses
 from protean.modules.publish.schemas import PublishRequest
 
 UPLOADS_AT_ONCE = 8

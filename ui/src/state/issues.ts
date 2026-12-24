@@ -39,6 +39,8 @@ const FIELD: Record<string, string> = {
   toolAliases: "Tool aliases", env: "Environment variable", action: "Command", cwd: "Folder", event: "Event",
   oauth: "Sign-in", headersHelper: "Headers command",
   connectionId: "Connection", model: "Model", contextWindow: "Context window", toolBudgetPct: "Tool budget",
+  compactionPct: "Compaction", maxActiveInstances: "Max active", maxBackgroundInstances: "Max background",
+  bashTimeoutSeconds: "Bash timeout", timeout: "Tool call timeout",
 };
 
 /** Where an issue is, in words: "Reviewer › MCP files › Server environment variable FILES_ROOT". */
@@ -51,6 +53,7 @@ export function where(issue: Issue, family: Family | null): string {
     if (issue.kind === "mcp") parts.push(`MCP ${issue.itemId ?? ""}`.trim());
     if (issue.kind === "skill") parts.push(`Skill ${issue.itemId ?? ""}`.trim());
     if (issue.kind === "hook") parts.push(`Hook ${issue.itemId ?? ""}`.trim());
+    if (issue.kind === "settings" && issue.itemId) parts.push(`MCP ${issue.itemId}`);
   }
   if (issue.field) parts.push(`${FIELD[issue.field] ?? issue.field}${issue.name ? ` ${issue.name}` : ""}`);
   return parts.join(" › ");

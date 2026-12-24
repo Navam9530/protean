@@ -22,16 +22,24 @@ class Checked:
     warnings: list[str] = field(default_factory=list)
 
 
-async def validate(folder: Path, checked: Checked) -> AsyncGenerator[Event]:
-    """Stages `schema` and `agents`: each agent has its prompt, skills, MCP servers and hooks checked."""
+async def validate(
+    folder: Path, checked: Checked, *, extras: bool = False
+) -> AsyncGenerator[Event]:
+    """Stages `schema` and `agents`: each agent has its prompt, skills, MCP servers and hooks checked.
+    With `extras`, a missing LICENSE or README is warned about: an import brings them or not, while
+    a save has nowhere to write them (the publish form does)."""
     stage = "schema"
     yield "stage", {"id": stage, "state": "running"}
     family = read_family(folder)
     checked.family = family
     listed = family.model_dump(by_alias=True, exclude_none=True, mode="json")
     warnings = checked.warnings
-    for message in integrity.missing_extras(
-        integrity.expected_files(integrity.folder_paths(folder))
+    for message in (
+        integrity.missing_extras(
+            integrity.expected_files(integrity.folder_paths(folder))
+        )
+        if extras
+        else []
     ):
         warnings.append(message)
         yield "warning", {"message": message}

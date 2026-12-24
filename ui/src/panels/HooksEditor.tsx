@@ -2,10 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Plus, X, Zap } from "lucide-react";
 import { useStore } from "../state/store";
 import { findAgent } from "../state/tree";
-import { askHookValues, uploadItem } from "../backend";
+import { askHookValue, uploadItem } from "../backend";
 import { skippedNote } from "../api";
 import { slugify } from "../state/family";
-import { unseenHook, withHookValues } from "../state/values";
 import { mark, ofField, ofItem, worst } from "../state/issues";
 import FolderButton from "../components/FolderButton";
 import InfoTip from "../components/InfoTip";
@@ -15,12 +14,6 @@ import RevealButton from "../components/RevealButton";
 import type { Hook } from "../types/family";
 import type { Issue } from "../types/issue";
 import KeyValueEditor from "./KeyValueEditor";
-
-/** The agent events a hook can listen to, in the order a run goes through them. */
-export const EVENTS = [
-  "agentStart", "agentEnd", "turnStart", "turnEnd", "textStart", "textEnd",
-  "mediaStart", "mediaEnd", "preToolUse", "postToolUse", "preCompact", "postCompact",
-];
 
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 const FIELDS = ["id", "event", "action", "cwd", "env"]; // an issue about anything else is about the hook as a whole
@@ -32,7 +25,7 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
   onChange: (h: Hook) => void; onFolder: (files: File[]) => void; onRemove: () => void;
 }) {
   const focus = useStore((s) => s.focus);
-  const scope = useStore((s) => s.materialized) ? "draft" : "family"; // a saved family has no draft folder until it is edited
+  const events = useStore((s) => s.editor)!.hookEvents; // in the order a run goes through them
   const [open, setOpen] = useState(startOpen);
   const [idText, setIdText] = useState(hook.id); // what is typed; only a valid, unused id reaches the draft
   const [idErr, setIdErr] = useState(false);
@@ -43,13 +36,6 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const at = (field: string, name?: string) => ofField(issues, field, name);
   const count = hook.env?.length ?? 0;
-  const latest = useRef({ hook, onChange });
-  latest.current = { hook, onChange };
-  /** The values are kept under the hook's id: fetch the ones not seen yet, so that they follow a new id. */
-  function adopt() {
-    if (!unseenHook(hook)) return;
-    askHookValues(scope, draft, agentId, hook.id).then((got) => latest.current.onChange(withHookValues(latest.current.hook, got)), () => undefined);
-  }
   const setId = (v: string) => {
     setIdText(v);
     const ok = ID.test(v) && !others.includes(v);
@@ -77,7 +63,7 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
                 <InfoTip text="A short name for this hook: lowercase letters, digits and dashes, unique among this agent's hooks." />
               </label>
               <input className={`input mono ${idErr ? "error" : mark(at("id"))}`} value={idText}
-                onFocus={adopt} onChange={(e) => setId(e.target.value.toLowerCase())}
+                onChange={(e) => setId(e.target.value.toLowerCase())}
                 onBlur={() => { if (idErr) { setIdText(hook.id); setIdErr(false); } }} />
               <Issues list={at("id")} />
             </div>
@@ -86,7 +72,7 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
                 <InfoTip text="The moment in the agent's run that fires the hook. They are listed in the order a run goes through them." />
               </label>
               <select className={`select ${mark(at("event"))}`} value={hook.event} onChange={(e) => onChange({ ...hook, event: e.target.value })}>
-                {EVENTS.map((e) => <option key={e}>{e}</option>)}
+                {events.map((e) => <option key={e}>{e}</option>)}
               </select>
               <Issues list={at("event")} />
             </div>
@@ -120,8 +106,8 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
             <label>Environment variables
               <InfoTip text="What the command needs. The names go into family.json. The values stay on this device, in your keys folder, and are never published." />
             </label>
-            <KeyValueEditor names={hook.env ?? []} values={hook.envValues ?? {}} stored={hook.envStored} ask={() => askHookValues(scope, draft, agentId, hook.id)} namePlaceholder="API_KEY" valuePlaceholder="value" issues={at("env")}
-              onChange={(env, envValues) => onChange({ ...hook, env: env.length ? env : undefined, envValues })} />
+            <KeyValueEditor names={hook.env ?? []} values={hook.envValues ?? {}} stored={hook.envStored} origin={hook.envOrigin} ask={(key) => askHookValue(draft, agentId, hook.id, key)} namePlaceholder="API_KEY" valuePlaceholder="value" issues={at("env")}
+              onChange={(env, envValues, envStored, envOrigin) => onChange({ ...hook, env: env.length ? env : undefined, envValues, envStored, envOrigin })} />
           </div>
         </div>
       )}
@@ -131,6 +117,7 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
 
 /** The hooks of one agent: when an event happens to it, run a command, in a folder of the family if it has one. */
 export default function HooksEditor({ draft, agentId, value, issues, onChange }: { draft: string; agentId: string; value: Hook[]; issues: Issue[]; onChange: (v: Hook[]) => void }) {
+  const template = useStore((s) => s.editor)!.newHook;
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null); // the row that is uploading
@@ -148,9 +135,9 @@ export default function HooksEditor({ draft, agentId, value, issues, onChange }:
       await useStore.getState().ensureDraft(); // the folder goes into the draft, which is made on the first change
       const out = await uploadItem(draft, agentId, "hooks", cwd, files);
       const now = findAgent(useStore.getState().draft!.agents, agentId)?.hooks ?? [];
+      useStore.getState().setIssues(out.issues); // the folder is there now
       onChange(now.map((h, j) => (j === at ? { ...h, cwd } : h)));
       setNote(skippedNote(out.skipped) || null);
-      void useStore.getState().refreshIssues(); // the folder is there now
     } catch (e) { setError((e as Error).message); }
     setBusy(null);
   }
@@ -158,9 +145,9 @@ export default function HooksEditor({ draft, agentId, value, issues, onChange }:
   function add() {
     const taken = new Set(value.map((h) => h.id));
     let n = value.length + 1;
-    while (taken.has(`hook-${n}`)) n++;
+    while (taken.has(`${template.id}-${n}`)) n++;
     setAdded(value.length);
-    onChange([...value, { id: `hook-${n}`, event: "turnEnd", action: "" }]);
+    onChange([...value, { ...template, key: crypto.randomUUID(), id: `${template.id}-${n}` }]);
   }
 
   return (
@@ -174,7 +161,7 @@ export default function HooksEditor({ draft, agentId, value, issues, onChange }:
       {value.map((h, i) => {
         const own = ofItem(issues, "hook", h.id);
         return (
-          <HookRow key={i} hook={h} draft={draft} agentId={agentId} busy={busy === i} issues={own} startOpen={i === added || worst(own) === "error"}
+          <HookRow key={h.key ?? i} hook={h} draft={draft} agentId={agentId} busy={busy === i} issues={own} startOpen={i === added || worst(own) === "error"}
             others={value.filter((_, j) => j !== i).map((o) => o.id)}
             onChange={(n) => onChange(value.map((x, j) => (j === i ? n : x)))}
             onFolder={(files) => void pick(files, i)}

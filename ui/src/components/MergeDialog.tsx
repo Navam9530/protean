@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check } from "lucide-react";
-import { mergeImport, previewMerge, type AgentConflict, type AgentResolution, type DraftOut, type ItemPick, type MergeMode, type MergePreview, type Pick } from "../backend";
+import { mergeImport, previewMerge, type AgentConflict, type AgentResolution, type FamilyOut, type ItemPick, type MergeMode, type MergePreview, type Pick } from "../backend";
 import Req from "./Req";
 
 const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
@@ -34,7 +34,7 @@ function progress(preview: MergePreview, res: Record<string, AgentResolution>) {
 function everything(preview: MergePreview, mine: boolean): Record<string, AgentResolution> {
   const out: Record<string, AgentResolution> = {};
   for (const c of preview.conflicts) {
-    const item = (id: string): ItemPick => (mine ? { drop: true } : { alias: `${id}-2` });
+    const item = (id: string): ItemPick => (mine ? { drop: true } : { alias: c.suggested[id] });
     const all = (ids: string[]) => Object.fromEntries(ids.map((x) => [x, item(x)]));
     out[c.agentId] = {
       fields: Object.fromEntries(c.fields.map((f) => [f.field, (mine ? "old" : "new") as Pick])),
@@ -44,14 +44,14 @@ function everything(preview: MergePreview, mine: boolean): Record<string, AgentR
   return out;
 }
 
-function ItemChoice({ id, value, onChange }: { id: string; value?: ItemPick; onChange: (v: ItemPick) => void }) {
+function ItemChoice({ id, suggested, value, onChange }: { id: string; suggested: string; value?: ItemPick; onChange: (v: ItemPick) => void }) {
   const alias = value && "alias" in value;
   return (
     <div className={`conflict-row${value ? "" : " todo"}`}>
       <code>{id}</code>
       <div className="seg">
         <button className={value && "drop" in value ? "on" : ""} onClick={() => onChange({ drop: true })}>Use mine, skip the imported one</button>
-        <button className={alias ? "on" : ""} onClick={() => onChange({ alias: `${id}-2` })}>Keep both</button>
+        <button className={alias ? "on" : ""} onClick={() => onChange({ alias: suggested })}>Keep both</button>
       </div>
       {alias && (
         <label className="alias">Name the imported one <Req />
@@ -76,7 +76,7 @@ function Conflict({ c, value, onChange }: { c: AgentConflict; value: AgentResolu
   const items = c.skills.length + c.mcps.length > 0;
   const folders = c.mcpFolders.length + c.hookFolders.length > 0;
   const choose = (kind: "skills" | "mcps" | "mcpFolders" | "hookFolders") => (x: string) => (
-    <ItemChoice key={x} id={x} value={value[kind][x]} onChange={(v) => onChange({ ...value, [kind]: { ...value[kind], [x]: v } })} />
+    <ItemChoice key={x} id={x} suggested={c.suggested[x]} value={value[kind][x]} onChange={(v) => onChange({ ...value, [kind]: { ...value[kind], [x]: v } })} />
   );
   return (
     <div className="conflict">
@@ -116,7 +116,7 @@ function Conflict({ c, value, onChange }: { c: AgentConflict; value: AgentResolu
 /** Add an import under an agent of the open draft: as a new sub-agent, or merged into that agent. */
 export default function MergeDialog({ draft, importId, label, parentId, onMerged, onCancel }: {
   draft: string; importId: string; label: string; parentId: string;
-  onMerged: (out: DraftOut) => void; onCancel: () => void;
+  onMerged: (out: FamilyOut) => void; onCancel: () => void;
 }) {
   const [mode, setMode] = useState<MergeMode>("append");
   const [preview, setPreview] = useState<MergePreview | null>(null);

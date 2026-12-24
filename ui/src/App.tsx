@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { useStore } from "./state/store";
 import { useProfile } from "./state/profile";
-import { useModels } from "./state/models";
 import Families from "./screens/Families/Families";
 import Models from "./screens/Models/Models";
 import FamilyCreation from "./screens/FamilyCreation/FamilyCreation";
@@ -20,8 +19,7 @@ export default function App() {
   const closeMarketplace = useMarketplace((m) => m.close);
   const { loaded, loadError, load, source, authOpen } = useProfile();
   const refresh = useStore((s) => s.refresh);
-  const loadModels = useModels((s) => s.load);
-  useEffect(() => { void load(); void refresh(); void loadModels(); }, [load, refresh, loadModels]);
+  useEffect(() => { void load(); void refresh(); }, [load, refresh]);
   useEffect(() => startPromptSync(), []); // the blocks in the prompts follow the sub-agents and skills
 
   // The import menu belongs to the screen it was opened from: "import a family" to the home screen, "import under an agent"

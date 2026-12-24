@@ -1,14 +1,11 @@
 """The layers of the code and who may import whom, so the structure cannot drift.
 
-    core          infrastructure, knows nothing about families
-    family        what a family is: model, folder layout, validation, values
-    identity      who the user is on this machine: profile and GitHub token
-    integrations  the GitHub API
-    models        what Protean knows of the model providers: the user's keys and sign-ins, and the catalogue
-    configuration this device's runtime settings for a family's agents (model, effort, limits, colour, ...):
-                  never in family.json, never published
-    runtime       starting a family's programs: their environment, processes, hook commands and
-                  MCP servers, signing in to them, and checking that they work
+    core          infrastructure and the person's profile, knows nothing about families
+    family        what a family is: model, folder layout, validation, values, this device's settings
+    providers     the model providers: the user's keys and sign-ins, and the catalogue
+    github        the GitHub API and the user's token
+    runtime       running a family: what its agents run with, their environment, processes, hook
+                  commands and MCP servers, signing in to them, and checking that they work
     modules       the HTTP features; each uses the layers below and never another module
 
 `app` ties the modules together and may import anything; `config` is imported by everyone.
@@ -23,27 +20,10 @@ ROOT = Path(__file__).resolve().parents[1] / "src" / "protean"
 BELOW = {
     "core": set(),
     "family": {"core"},
-    "identity": {"core"},
-    "integrations": {"core", "identity"},
-    "models": {"core", "identity", "integrations"},
-    "configuration": {"core", "family", "identity", "models"},
-    "runtime": {
-        "core",
-        "family",
-        "identity",
-        "integrations",
-        "models",
-        "configuration",
-    },
-    "modules": {
-        "core",
-        "family",
-        "identity",
-        "integrations",
-        "models",
-        "configuration",
-        "runtime",
-    },
+    "providers": {"core"},
+    "github": {"core"},
+    "runtime": {"core", "family", "providers"},
+    "modules": {"core", "family", "providers", "github", "runtime"},
 }
 
 

@@ -10,16 +10,16 @@ const key = (draft: string, agentId: string, mcpId: string) => `${draft}/${agent
 
 export const useTools = create<{
   lists: Record<string, Listing>;
-  reveal: (scope: "draft" | "family", draft: string, agentId: string, mcpId: string) => Promise<void>;
+  reveal: (draft: string, agentId: string, mcpId: string) => Promise<void>;
   forget: () => void;
 }>()((set, get) => ({
   lists: {},
-  reveal: async (scope, draft, agentId, mcpId) => {
+  reveal: async (draft, agentId, mcpId) => {
     const k = key(draft, agentId, mcpId);
     if (get().lists[k]?.state === "loading") return;
     set((s) => ({ lists: { ...s.lists, [k]: { state: "loading" } } }));
     let next: Listing;
-    try { next = { state: "ready", ...(await backend.listMcpTools(scope, draft, agentId, mcpId)) }; }
+    try { next = { state: "ready", ...(await backend.listMcpTools(draft, agentId, mcpId)) }; }
     catch (e) { next = { state: "error", message: (e as Error).message }; }
     set((s) => ({ lists: { ...s.lists, [k]: next } }));
   },

@@ -109,7 +109,7 @@ export default function ImportDialog({ title, run, done, actionError, actions, o
             {actionError && <div className="mp-error" style={{ margin: "10px 0 0" }}><AlertTriangle size={14} /> {actionError}</div>}
             {run.warnings.length > 0 && (
               <ul className="imp-warnings">
-                {run.warnings.map((w, i) => <li key={i}><AlertTriangle size={12} /> {w}</li>)}
+                {run.warnings.map((w, i) => <li key={i}><AlertTriangle size={12} /> {w.text}</li>)}
               </ul>
             )}
             <button className="imp-more" onClick={() => setDetails(!details)}>Details {details ? <ChevronUp size={12} /> : <ChevronDown size={12} />}</button>

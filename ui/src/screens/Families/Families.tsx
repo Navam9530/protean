@@ -1,20 +1,20 @@
 import { Download, Import, Pencil, Plus, FileText, Trash2, Upload } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useStore } from "../../state/store";
 import { useMarketplace } from "../../state/marketplace";
 import { ago, bytes } from "../../state/family";
-import { useConfiguration } from "../../state/configuration";
 import NewFamilyDialog from "../../components/NewFamilyDialog";
+import type { CardFields } from "../../backend";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import TreeThumb from "../../components/TreeThumb";
 import RevealButton from "../../components/RevealButton";
 import PublishDialog from "../../components/PublishDialog";
 import { ownsRepo, useProfile } from "../../state/profile";
 
-interface Card { publishedFamilyVersion?: string | null; listed?: boolean; kind: "family" | "draft"; name: string; description: string; familyVersion: string; updatedAt: number; agentCount: number; family: Record<string, any>; chatCount: number; accessedAt: number; size: number; editing?: boolean }
+interface Card extends CardFields { kind: "family" | "draft"; publishedFamilyVersion?: string | null; listed?: boolean; unsaved?: boolean }
 
 export default function Families() {
-  const { families, drafts, listError, createBlank, openFamily, openDraft, removeFamily, removeDraft } = useStore();
+  const { families, drafts, listError, createBlank, openFamily, removeFamily, removeDraft } = useStore();
   const [toDelete, setToDelete] = useState<Card | null>(null);
   const [creating, setCreating] = useState(false);
   const [publishing, setPublishing] = useState<string | null>(null);
@@ -22,29 +22,21 @@ export default function Families() {
   const publishedFamily = families.find((f) => f.name === publishing);
   const [error, setError] = useState<string | null>(null);
   const openMarketplace = useMarketplace((m) => m.open);
-  useEffect(() => { void useConfiguration.getState().loadColors(); }, []);
 
   const attempt = (job: Promise<unknown>) => job.then(() => setError(null), (e: Error) => setError(e.message));
-  // A draft that edits a saved family is shown on that family's card, not as a second one.
-  const editing = new Map(drafts.filter((d) => d.editing).map((d) => [d.name, d]));
-  // That card shows the draft's picture and numbers (they are what you will open); the rest stays the saved family's.
-  const saved: Card[] = families.map((f) => {
-    const d = editing.get(f.name);
-    return { ...f, kind: "family" as const, ...(d && { family: d.family, description: d.description, agentCount: d.agentCount, chatCount: d.chatCount, size: d.size, updatedAt: d.updatedAt, accessedAt: d.accessedAt }) };
-  });
-  const building: Card[] = drafts.map((d) => ({ ...d, kind: "draft" as const }));
-  const standalone = building.filter((d) => !d.editing);
+  const saved: Card[] = families.map((f) => ({ ...f, kind: "family" as const }));
+  const standalone: Card[] = drafts.map((d) => ({ ...d, kind: "draft" as const }));
 
   const grid = (cards: Card[]) => (
     <div className="grid">
       {cards.map((c) => (
         <div key={`${c.kind}:${c.name}`} className="card" role="button" tabIndex={0}
-          onClick={() => void attempt(c.kind === "family" ? openFamily(c.name) : openDraft(c.name))}
-          onKeyDown={(e) => e.key === "Enter" && void attempt(c.kind === "family" ? openFamily(c.name) : openDraft(c.name))}>
+          onClick={() => void attempt(openFamily(c.name))}
+          onKeyDown={(e) => e.key === "Enter" && void attempt(openFamily(c.name))}>
           <button className="btn ghost icon del" title={c.kind === "family" ? "Delete family" : "Discard draft"} onClick={(e) => { e.stopPropagation(); setToDelete(c); }}>
             <Trash2 size={14} />
           </button>
-          <RevealButton className="btn ghost icon reveal" name={c.name} scope={c.kind === "draft" || editing.has(c.name) ? "draft" : "family"} />
+          <RevealButton className="btn ghost icon reveal" name={c.name} />
           {c.kind === "family" && (
             <a className="btn ghost icon export" href={`/api/families/${c.name}/export`} download title="Download the saved family as a zip" onClick={(e) => e.stopPropagation()}>
               <Download size={14} />
@@ -52,24 +44,24 @@ export default function Families() {
           )}
           {c.kind === "family" && ownsRepo(profile, c.name.split("_")[0]) && (
             c.publishedFamilyVersion === c.familyVersion ? (
-              <button className="btn ghost icon pub" disabled={editing.has(c.name)}
-                title={editing.has(c.name) ? "Save or discard your unsaved changes first" : "Up to date on GitHub. Edit the README or license"}
+              <button className="btn ghost icon pub" disabled={c.unsaved}
+                title={c.unsaved ? "Save or discard your unsaved changes first" : "Up to date on GitHub. Edit the README or license"}
                 onClick={(e) => { e.stopPropagation(); setPublishing(c.name); }}>
                 <FileText size={14} />
               </button>
             ) : (
-              <button className="btn ghost icon pub" disabled={editing.has(c.name)}
-                title={editing.has(c.name) ? "Save or discard your unsaved changes first" : "Publish to GitHub"}
+              <button className="btn ghost icon pub" disabled={c.unsaved}
+                title={c.unsaved ? "Save or discard your unsaved changes first" : "Publish to GitHub"}
                 onClick={(e) => { e.stopPropagation(); setPublishing(c.name); }}>
                 <Upload size={14} />
               </button>
             )
           )}
-          <div className="thumb-wrap"><TreeThumb family={c.family} name={c.name} /></div>
+          <div className="thumb-wrap"><TreeThumb tree={c.tree} /></div>
           <div className="card-body">
             <h3>{c.name}<span className="ver-inline">v{c.familyVersion}</span></h3>
-            {c.kind === "family" && editing.has(c.name) && (
-              <button className="editing-tag" title="Open your unsaved changes" onClick={(e) => { e.stopPropagation(); void attempt(openDraft(c.name)); }}>
+            {c.unsaved && (
+              <button className="editing-tag" title="Open your unsaved changes" onClick={(e) => { e.stopPropagation(); void attempt(openFamily(c.name)); }}>
                 <Pencil size={10} /> Unsaved changes
               </button>
             )}
@@ -78,7 +70,7 @@ export default function Families() {
             )}
             <p className="desc">{c.description || "No description"}</p>
             <dl className="facts">
-              <div><dt>Root agent</dt><dd title={c.family.agents.name}>{c.family.agents.name}</dd></div>
+              <div><dt>Root agent</dt><dd title={c.rootName}>{c.rootName}</dd></div>
               <div><dt>Agents</dt><dd>{c.agentCount}</dd></div>
               <div><dt>Chats</dt><dd>{c.chatCount}</dd></div>
               <div><dt>Size</dt><dd>{bytes(c.size)}</dd></div>

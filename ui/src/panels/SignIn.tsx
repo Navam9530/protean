@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ChevronDown, Eye, EyeOff } from "lucide-react";
-import { askMcpValues, signInStatus, signOut, type SignInStatus } from "../backend";
+import { askMcpClientSecret, signOut } from "../backend";
 import { useStore } from "../state/store";
 import { mark, ofField } from "../state/issues";
-import { withMcpValues } from "../state/values";
 import { STORED } from "./KeyValueEditor";
 import type { McpEntry } from "../types/family";
 import type { Issue } from "../types/issue";
@@ -19,35 +18,22 @@ export const sendsOwnAuthorization = (mcp: McpEntry) => (mcp.clientHeaders ?? []
 /** The sign-in of an http MCP server (OAuth): where it stands, Sign in and Sign out. What a sign-in
  * leaves is kept in the keys folder and never comes here: only its state does. */
 export default function SignIn({ draft, agentId, mcp, issues }: { draft: string; agentId: string; mcp: McpEntry; issues: Issue[] }) {
-  const [status, setStatus] = useState<SignInStatus | null>(null);
   const [dialog, setDialog] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const materialized = useStore((s) => s.materialized);
-  const scope = materialized ? "draft" : "family"; // a saved family has no draft folder until it is edited
-  const saved = useStore((s) => s.baseUpdatedAt); // the backend reads the entry as it is saved: ask again after each autosave
+  const status = useStore((s) => s.signIns[agentId]?.[mcp.id]); // told when the family is opened and at each autosave
   const own = sendsOwnAuthorization(mcp);
   const at = ofField(issues, "oauth");
 
-  useEffect(() => {
-    if (own || !mcp.url) { setStatus(null); return; }
-    let live = true;
-    signInStatus(scope, draft, agentId, mcp.id).then((s) => { if (live) setStatus(s); }).catch(() => { if (live) setStatus(null); });
-    return () => { live = false; };
-  }, [scope, draft, agentId, mcp.id, mcp.url, own, saved]);
-
   async function start() {
     setProblem(null);
-    try { await useStore.getState().ensureDraft(); setDialog(true); } // the backend reads the entry from the draft on disk
+    // The backend reads the entry as it is on disk, so pending edits go first. Signing in is no edit: a
+    // saved family that was not edited keeps the sign-in itself, and a later draft starts with it.
+    try { await useStore.getState().flush(); setDialog(true); }
     catch (e) { setProblem((e as Error).message); }
-  }
-  async function finished(signedIn: boolean) {
-    setDialog(false);
-    try { setStatus(await signInStatus(scope, draft, agentId, mcp.id)); } catch { /* the next autosave asks again */ }
-    if (signedIn) void useStore.getState().refreshIssues(); // a failed save's "needs a sign-in" is out of date now
   }
   async function leave() {
     setProblem(null);
-    try { await signOut(scope, draft, agentId, mcp.id); setStatus(await signInStatus(scope, draft, agentId, mcp.id)); }
+    try { useStore.getState().setSignIn(agentId, mcp.id, await signOut(draft, agentId, mcp.id)); }
     catch (e) { setProblem((e as Error).message); }
   }
 
@@ -69,7 +55,11 @@ export default function SignIn({ draft, agentId, mcp, issues }: { draft: string;
       )}
       <Issues list={at} />
       {problem && <div className="mp-error">{problem}</div>}
-      {dialog && <McpSignInDialog scope="draft" name={draft} agentId={agentId} mcpId={mcp.id} url={mcp.url ?? ""} onClose={(ok) => void finished(ok)} />}
+      {dialog && <McpSignInDialog name={draft} agentId={agentId} mcpId={mcp.id} url={mcp.url ?? ""} onClose={() => setDialog(false)}
+        onSignedIn={(done) => {
+          useStore.getState().setSignIn(agentId, mcp.id, { state: done.state, scope: done.scope });
+          useStore.getState().setIssues(done.issues); // a failed save's "needs a sign-in" is out of date now
+        }} />}
     </div>
   );
 }
@@ -79,17 +69,19 @@ export default function SignIn({ draft, agentId, mcp, issues }: { draft: string;
  * when one is set. A server that sends its own Authorization header has none. */
 export function SignInSettings({ draft, agentId, mcp, onChange }: { draft: string; agentId: string; mcp: McpEntry; onChange: (m: McpEntry) => void }) {
   const oauth = mcp.oauth ?? {};
-  const scope = useStore((s) => s.materialized) ? "draft" : "family"; // a saved family has no draft folder until it is edited
   const [shown, setShown] = useState(false);
+  const [revealed, setRevealed] = useState<string | null>(null); // the stored secret, while shown
   const [problem, setProblem] = useState<string | null>(null);
-  const latest = useRef({ mcp, onChange });
-  latest.current = { mcp, onChange }; // what the answer is applied to
   /** The secret is stored, and this editor has not seen it. */
   const keeps = Boolean(mcp.oauthClientSecretStored) && mcp.oauthClientSecretValue === undefined;
   async function toggle() {
-    if (shown) return setShown(false);
-    if (keeps) { // a stored value is fetched before it is shown
-      try { const got = await askMcpValues(scope, draft, agentId, mcp.id); latest.current.onChange(withMcpValues(latest.current.mcp, got)); setProblem(null); }
+    if (shown) { setShown(false); setRevealed(null); return; }
+    if (keeps) { // a stored value is fetched before it is shown; looking is not an edit
+      try {
+        await useStore.getState().flush(); // the backend must have the ids as they are here
+        setRevealed(await askMcpClientSecret(draft, agentId, mcp.id));
+        setProblem(null);
+      }
       catch (e) { setProblem((e as Error).message); return; }
     }
     setShown(true);
@@ -114,8 +106,8 @@ export function SignInSettings({ draft, agentId, mcp, onChange }: { draft: strin
             <InfoTip text="The secret of that app, if it has one. It stays on this device, in your keys folder, and is never published." />
           </label>
           <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            <input className={`input mono${keeps ? " stored" : ""}`} type={shown ? "text" : "password"} autoComplete="off" spellCheck={false}
-              placeholder={keeps ? STORED : "Leave empty if the app has none"} title={keeps ? STORED : undefined} value={mcp.oauthClientSecretValue ?? ""}
+            <input className={`input mono${keeps && revealed === null ? " stored" : ""}`} type={shown ? "text" : "password"} autoComplete="off" spellCheck={false}
+              placeholder={keeps ? STORED : "Leave empty if the app has none"} title={keeps ? STORED : undefined} value={mcp.oauthClientSecretValue ?? revealed ?? ""}
               onChange={(e) => onChange({ ...mcp, oauthClientSecretValue: e.target.value })} />
             <button type="button" className="btn ghost icon" style={{ width: 26, height: 26 }} title={shown ? "Hide value" : "Show value"} onClick={() => void toggle()}>
               {shown ? <EyeOff size={13} /> : <Eye size={13} />}

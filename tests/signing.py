@@ -11,7 +11,7 @@ from oauth_fake import Fake
 from protean.core.errors import AppError
 from protean.family import values
 from protean.family.schemas import McpEntry
-from protean.runtime import oauth, signin
+from protean.runtime.mcp import oauth, signin
 
 NAME = "me_crew"
 

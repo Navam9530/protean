@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ExternalLink, Loader2 } from "lucide-react";
 import { ApiError, type OnEvent } from "../api";
-import { pasteSignIn, signIn, type SignedIn, type SignInAddress, type SignInScope, type SignInStep } from "../backend";
+import { pasteSignIn, signIn, type SignedIn, type SignInAddress, type SignInStep } from "../backend";
 
 /** Whether a browser may be sent to the address: https, or plain http on this machine. The backend
  * checks the same; an address that is anything else (javascript:, data:, file:) is never opened. */
@@ -16,8 +16,8 @@ export function safeAddress(url: string): boolean {
 
 const hostOf = (url?: string) => { try { return url ? new URL(url).host : ""; } catch { return url ?? ""; } };
 
-/* The steps of a sign-in are listed in src/protean/runtime/signin.py (an MCP server) and
- * src/protean/integrations/openai/oauth.py (ChatGPT). This dialog is the UI's part of both:
+/* The steps of a sign-in are listed in src/protean/runtime/mcp/signin.py (an MCP server) and
+ * src/protean/providers/openai_oauth.py (ChatGPT). This dialog is the UI's part of both:
  * opening the stream (step 1 of both), the `url` event arriving (9 and 3), the click that opens
  * the browser (10 and 4), and `done` (17 and 11). Everything between is the backend and the browser. */
 
@@ -126,16 +126,17 @@ export default function SignInDialog<S extends SignInAddress, T>({ title, contac
 }
 
 /** Signing in to one MCP server. */
-export function McpSignInDialog({ scope, name, agentId, mcpId, url, onClose }: {
-  scope: SignInScope; name: string; agentId: string; mcpId: string; url: string; onClose: (signedIn: boolean) => void;
+export function McpSignInDialog({ name, agentId, mcpId, url, onClose, onSignedIn }: {
+  name: string; agentId: string; mcpId: string; url: string; onClose: (signedIn: boolean) => void;
+  onSignedIn: (done: SignedIn) => void;
 }) {
   return (
     <SignInDialog<SignInStep, SignedIn>
       title={`Sign in to ${mcpId}`}
       contacting={`Contacting ${hostOf(url)}…`}
       by="The server"
-      start={(onEvent, signal) => signIn(scope, name, agentId, mcpId, onEvent, signal)}
-      paste={(address) => pasteSignIn(scope, name, agentId, mcpId, address)}
+      start={(onEvent, signal) => signIn(name, agentId, mcpId, onEvent, signal).then((done) => { onSignedIn(done); return done; })}
+      paste={(address) => pasteSignIn(name, agentId, mcpId, address)}
       intro={(step) => (
         <>
           <b>{hostOf(url)}</b> asks you to sign in on <b>{step.server}</b>

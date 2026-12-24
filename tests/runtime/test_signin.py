@@ -17,7 +17,9 @@ from protean import config
 from protean.core.errors import BUSY, SIGN_IN_FAILED, AppError
 from protean.family import values
 from protean.family.schemas import McpEntry
-from protean.runtime import mcp, oauth, processes, signin
+from protean.runtime import processes
+from protean.runtime.mcp import client as mcp
+from protean.runtime.mcp import oauth, signin
 
 SERVER = Path(__file__).parent / "servers" / "oauth_server.py"
 

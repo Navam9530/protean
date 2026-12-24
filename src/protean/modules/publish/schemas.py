@@ -2,7 +2,7 @@ from pydantic import Field
 
 from protean import config
 from protean.core.schemas import CamelModel
-from protean.family.licenses import License
+from protean.modules.publish.licenses import License
 
 
 class PublishRequest(CamelModel):

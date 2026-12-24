@@ -92,3 +92,67 @@ OPENAI_TIMEOUT = 15  # seconds a call to OpenAI's sign-in server gets
 OPENAI_REVOKE_TIMEOUT = (
     5  # seconds signing out waits for OpenAI to end the sign-in, before it gives up
 )
+
+# What a new thing is until the person changes it: the editor copies these, it has none of its own.
+ROOT_AGENT = {
+    "id": "root",
+    "name": "Root",
+    "description": "Coordinates the family and delegates work to sub-agents.",
+}
+NEW_FAMILY_VERSION = "0.1.0"
+NEW_AGENT = {"id": "agent", "name": "agent", "description": ""}  # ids get a number
+NEW_MCP = {"id": "mcp", "managedBy": "external", "url": "", "clientHeaders": []}
+NEW_HARNESS_MCP = {"transport": "http", "command": ""}  # when Protean is to run it
+NEW_HOOK = {"id": "hook", "event": "turnEnd", "action": ""}
+DEFAULT_BUMP = "patch"  # of a saved family that is saved again
+
+# What an agent's runtime settings are until the person changes them (see family/settings.py).
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+DEFAULT_EFFORT = "medium"
+DEFAULT_COMPACTION_PCT = 90.0  # of the model's window, capped by RESERVE_TOKENS below
+RESERVE_TOKENS = (
+    16_384  # headroom below the window that compaction never crosses (Pi's own default)
+)
+DEFAULT_BASH = True
+DEFAULT_BASH_TIMEOUT = 120  # seconds; Claude Code's, OpenCode's and FreeHand's default
+DEFAULT_MCP_TIMEOUT = 120  # seconds per tool call
+DEFAULT_TOOL_BUDGET_PCT = (
+    10.0  # of the window, for all tool definitions (Claude Code's own mark)
+)
+DEFAULT_MAX_ACTIVE = 4
+DEFAULT_MAX_BACKGROUND = 4
+
+# 12 colours, spread round the hue wheel so neighbours in one family are easy to tell apart.
+PALETTE: tuple[str, ...] = (
+    "#5fa8ff",
+    "#ff6b6b",
+    "#4df0a8",
+    "#ffd23f",
+    "#c68bff",
+    "#ff8a2b",
+    "#5fe3ff",
+    "#ff4fd1",
+    "#8c97b8",
+    "#6f86ff",
+    "#f4a83c",
+    "#3ddc97",
+)
+
+BUILTIN_SUMMARY_PROMPT = """Write a checkpoint of the conversation above, so that you can carry on exactly where you stopped, knowing what you have done, what you are doing now and what you must do next. The older messages will be replaced by this checkpoint.
+
+Reply with text only and do not call any tools. Do not carry on with the task or answer anything in the conversation. "User" is whoever gives you your work: a person, or a parent agent. If there is an earlier checkpoint above, update it: keep what is still true, add what is new, move finished work to Done, drop what is resolved. Newer messages win.
+
+Use exactly these sections. Write (none) for an empty one.
+
+## Goal            What the user wants in one or two sentences, then their latest request quoted word for word.
+## Requirements    Constraints, preferences and instructions that still apply.
+## Done            - [x] Each finished piece of work, with exact paths, ids, commands, results.
+## In progress     Exactly what you were doing at this moment, with the files, ids or commands involved.
+## Next steps      1. In order; the first is what to do right now.
+## Decisions       - What was decided, and why.
+## Problems met    - Each error or dead end, and how it was solved or dropped, so it is not repeated.
+## Waiting on      - Anything blocked, and for what.
+## Agents and jobs Only if you have sub-agents: each live instance by id (asked what, returned what, idle or in background) and running jobs.
+## Key facts       - Exact paths, ids, URLs, names, numbers you cannot easily find again.
+
+Rules: terse single-line bullets. Keep exact paths, symbols, commands, error text and identifiers. Do not repeat what can be re-read from files. Keep unanswered user requests in their own words. Keep workflow state such as "edited but not saved". Never mention the summarizing or the compaction. Reply with the summary only."""

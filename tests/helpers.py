@@ -14,7 +14,7 @@ from typing import Any
 import httpx2
 
 from protean.core import network
-from protean.models.catalogue import Catalogue
+from protean.providers.catalogue import Catalogue
 
 
 def family(**changes) -> dict:
@@ -157,11 +157,11 @@ def small_catalogue() -> Catalogue:
 
 def add_default_model() -> None:
     """A connection with a default model, so a save is never blocked on
-    `protean.configuration` in tests that are not about it."""
-    from protean.models import store as models_store
-    from protean.models.schemas import ApiKey, Connection
+    `protean.family.settings` in tests that are not about it."""
+    from protean.providers import connections as connections_store
+    from protean.providers.schemas import ApiKey, Connection
 
-    models_store.add(
+    connections_store.add(
         Connection(
             id="a" * 32,
             provider="anthropic",
@@ -186,3 +186,35 @@ def alive(pid: int) -> bool:
         text=True,
     ).stdout.strip()
     return bool(state) and not state.startswith("Z")
+
+
+def _asked(client, url: str, group: str, names: list[str]) -> dict:
+    """Each of `names` asked for on its own, as an eye button does."""
+    return {n: client.post(f"{url}/{group}/{n}").json()["value"] for n in names}
+
+
+def _stored(client, url: str) -> tuple[dict, str, str]:
+    """What the family says has a value, and the agent and item the address is about."""
+    family, rest = url.split("/agents/")
+    agent_id, _, item_id, _ = rest.split("/")
+    return client.get(family).json()["stored"], agent_id, item_id
+
+
+def mcp_values(client, url: str) -> dict:
+    """All the kept values of one server. `url` ends in ".../mcps/<id>/values"."""
+    stored, agent_id, mcp_id = _stored(client, url)
+    names = stored["mcps"].get(agent_id, {}).get(mcp_id, {})
+    secret = client.post(f"{url}/oauth/clientSecret").json()["value"]
+    return {
+        "clientHeaders": _asked(client, url, "headers", names.get("clientHeaders", [])),
+        "serverEnv": _asked(client, url, "env", names.get("serverEnv", [])),
+        "oauthClientSecret": secret,
+    }
+
+
+def env_values(client, url: str) -> dict:
+    """All the kept values of one skill or hook. `url` ends in ".../<kind>/<id>/values"."""
+    stored, agent_id, item_id = _stored(client, url)
+    kind = url.split("/")[-3]
+    names = stored[kind].get(agent_id, {}).get(item_id, [])
+    return _asked(client, url, "env", names)

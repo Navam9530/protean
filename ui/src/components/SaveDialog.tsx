@@ -7,7 +7,7 @@ import { useStore } from "../state/store";
 import type { Issue } from "../types/issue";
 import { StageList, useRun } from "./Progress";
 
-interface Saved { name: string; familyVersion: string; bumped: boolean; changed: boolean }
+interface Saved { name: string; familyVersion: string; bumped: boolean; changed: boolean; settingsChanged: boolean }
 
 /** Saves the draft as a family, showing the backend's checks as they run. */
 /** `onClose` says whether it saved, and, when a problem was clicked, which one (the screen then goes to it). */
@@ -16,9 +16,10 @@ export default function SaveDialog({ name, editing, onClose }: { name: string; e
   const draft = useStore((s) => s.draft);
   const showIssues = useStore((s) => s.showIssues);
   const { run, go } = useRun();
-  // An edit of a saved family goes up by what is chosen (a patch to start with). A first save keeps
-  // the version it has (null) unless the person chooses to raise it.
-  const [bump, setBump] = useState<Bump | null>(editing ? "patch" : null);
+  // An edit of a saved family goes up by what is chosen (the backend says what to start with). A first
+  // save keeps the version it has (null) unless the person chooses to raise it.
+  const defaultBump = useStore((s) => s.defaultBump);
+  const [bump, setBump] = useState<Bump | null>(defaultBump);
   const [started, setStarted] = useState(false);
   const [result, setResult] = useState<Saved | null>(null);
 
@@ -73,7 +74,8 @@ export default function SaveDialog({ name, editing, onClose }: { name: string; e
             )}
             {result && (
               <p className="save-result">
-                {!result.changed ? `Nothing changed, so version ${result.familyVersion} stays as it is.`
+                {result.settingsChanged && !result.changed ? `Runtime settings saved. The version stays ${result.familyVersion}.`
+                  : !result.changed ? `Nothing changed, so version ${result.familyVersion} stays as it is.`
                   : `Saved as version ${result.familyVersion}.`}
               </p>
             )}

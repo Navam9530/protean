@@ -2,11 +2,10 @@ import { useEffect, useState } from "react";
 import { Trash2, X, FolderUp } from "lucide-react";
 import { useStore } from "../state/store";
 import { findAgent, walk } from "../state/tree";
-import { askHookValues, askMcpValues, uploadItem } from "../backend";
+import { uploadItem } from "../backend";
 import { skippedNote } from "../api";
 import { slugify } from "../state/family";
 import { skillFolderChanged } from "../state/promptSync";
-import { unseenHook, unseenMcp, withHookValues, withMcpValues } from "../state/values";
 import { mark, ofAgent, ofField, ofItem, worst } from "../state/issues";
 import type { Issue } from "../types/issue";
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -18,21 +17,22 @@ import HooksEditor from "./HooksEditor";
 import McpEditor from "./McpEditor";
 import SkillRow from "./SkillRow";
 import { RuntimeGeneral, RuntimeTools, SummaryPrompt } from "./AgentRuntime";
-import { renameKeepingSettings } from "../state/configuration";
 import AutoTextarea from "../components/AutoTextarea";
 
 type Tab = "general" | "prompt" | "tools" | "skills" | "hooks";
 type ToolsTab = "mcps" | "sub-agents";
 
 /** The tab an issue is shown in. */
+const TOOL_FIELDS = ["sub-agents", "toolBudgetPct", "bashTimeoutSeconds", "timeout"];
 const tabOf = (i: Issue): Tab =>
-  i.kind === "skill" ? "skills" : i.kind === "hook" ? "hooks" : i.kind === "mcp" || i.field === "sub-agents" || i.field === "toolBudgetPct" ? "tools" : i.field === "prompt" ? "prompt" : "general";
+  i.kind === "skill" ? "skills" : i.kind === "hook" ? "hooks" : i.kind === "mcp" || TOOL_FIELDS.includes(i.field ?? "") ? "tools" : i.field === "prompt" ? "prompt" : "general";
+
+const ofServer = (i: Issue) => i.kind === "mcp" || i.field === "timeout";
 
 export default function AgentPanel() {
-  const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft, refreshIssues } = useStore();
+  const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft, setIssues } = useStore();
   const issues = useStore((s) => s.issues);
   const focus = useStore((s) => s.focus);
-  const materialized = useStore((s) => s.materialized); // a saved family has no draft folder until it is edited
   const [skillError, setSkillError] = useState<string | null>(null);
   const [skillNote, setSkillNote] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -48,7 +48,7 @@ export default function AgentPanel() {
   useEffect(() => { // a click on a problem in the save dialog
     if (!focus || focus.agentId !== selectedId) return;
     setTab(tabOf(focus));
-    if (focus.kind === "mcp") setToolsTab("mcps");
+    if (focus.kind === "mcp" || focus.field === "timeout") setToolsTab("mcps");
     if (focus.field === "prompt") setPromptTab("main");
     if (focus.field === "sub-agents") setToolsTab("sub-agents");
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -57,16 +57,6 @@ export default function AgentPanel() {
   const set = (p: Parameters<typeof updateAgent>[1]) => updateAgent(agent.id, p);
   // Skill, MCP server and hook folders are stored under the agent's id, so the id is fixed once it has any.
   const idLocked = agent.skills.length > 0 || agent.mcps.some((m) => m.managedBy === "harness" && m.cwd) || agent.hooks.some((h) => h.cwd);
-  /** The values of an agent's servers and hooks are kept under its id: fetch the ones not seen yet, so that they follow a new id. */
-  async function adoptStored() {
-    if (idLocked || !draft) return;
-    const where = materialized ? "draft" : "family";
-    try {
-      const mcps = await Promise.all(agent!.mcps.map(async (m) => (unseenMcp(m) ? withMcpValues(m, await askMcpValues(where, draft.name, agent!.id, m.id)) : m)));
-      const hooks = await Promise.all(agent!.hooks.map(async (h) => (unseenHook(h) ? withHookValues(h, await askHookValues(where, draft.name, agent!.id, h.id)) : h)));
-      if (mcps.some((m, i) => m !== agent!.mcps[i]) || hooks.some((h, i) => h !== agent!.hooks[i])) set({ mcps, hooks });
-    } catch { /* the values stay on the backend: a new id would leave them behind, and the missing ones are flagged */ }
-  }
   const at = (field: string) => ofField(mine.filter((i) => i.kind === "agent"), field);
   const levelOf = (t: Tab) => worst(mine.filter((i) => tabOf(i) === t));
   const childLevel = (id: string) => worst(ofAgent(issues, id));
@@ -82,8 +72,8 @@ export default function AgentPanel() {
       await ensureDraft(); // the folder goes into the draft, which is made on the first change
       const out = await uploadItem(draft.name, agent!.id, "skills", id, files);
       setSkillNote(skippedNote(out.skipped) || null);
-      if (!agent!.skills.some((s) => s.id === id)) set({ skills: [...agent!.skills, { id }] });
-      else { void refreshIssues(); skillFolderChanged(agent!.id); } // the same folder again: its issues, and its front matter, may have changed
+      if (!agent!.skills.some((s) => s.id === id)) set({ skills: [...agent!.skills, { id, key: crypto.randomUUID() }] });
+      else { setIssues(out.issues); skillFolderChanged(agent!.id); } // the same folder again: its issues, and its front matter, may have changed
     } catch (e) { setSkillError((e as Error).message); }
     setUploading(false);
   }
@@ -134,7 +124,6 @@ export default function AgentPanel() {
                   value={idText}
                   disabled={idLocked}
                   title={idLocked ? "Remove this agent’s skills and folders to change its id" : undefined}
-                  onFocus={() => void adoptStored()}
                   // the agent is renamed when the field is left (or on Enter), not at every key
                   onChange={(e) => {
                     const v = e.target.value.toLowerCase();
@@ -144,7 +133,7 @@ export default function AgentPanel() {
                   onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
                   onBlur={() => {
                     if (idErr) { setIdText(agent.id); setIdErr(false); }
-                    else if (idText !== agent.id) void renameKeepingSettings(draft.name, agent.id, idText, () => renameAgentId(agent.id, idText));
+                    else if (idText !== agent.id) renameAgentId(agent.id, idText);
                   }}
                 />
                 <Issues list={at("id")} />
@@ -160,7 +149,7 @@ export default function AgentPanel() {
                 onChange={(e) => set({ description: e.target.value })} />
               <Issues list={at("description")} />
             </div>
-            <RuntimeGeneral draftName={draft.name} agentId={agent.id} isRoot={isRoot} />
+            <RuntimeGeneral agent={agent} isRoot={isRoot} />
           </>
         )}
 
@@ -174,10 +163,10 @@ export default function AgentPanel() {
                 <button className={promptTab === "summary" ? "on" : ""} onClick={() => setPromptTab("summary")}>Summary prompt</button>
               </div>
             </div>
-            {promptTab === "summary" && <SummaryPrompt draftName={draft.name} agentId={agent.id} />}
+            {promptTab === "summary" && <SummaryPrompt agent={agent} />}
             {promptTab === "main" && (
             <div className={`field ${mark(at("prompt"))}`}>
-              <label>Main prompt
+              <label>Main prompt <Req />
                 <InfoTip text={`The agent's instructions. It is saved as prompts/${agent.id}.md in the family. Protean also writes the <sub_agents>, <agent_tools> and <skills> blocks here, listing what this agent can call and use, and writes a block again when its sub-agents or skills change. You can edit them; writing a block again replaces your edits to it.`} />
               </label>
               <AutoTextarea className={`textarea mono prompt ${mark(at("prompt"))}`} placeholder="You are…" value={agent.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} />
@@ -189,13 +178,13 @@ export default function AgentPanel() {
 
         {tab === "tools" && (
           <>
-            <RuntimeTools draftName={draft.name} agentId={agent.id} />
+            <RuntimeTools agent={agent} />
             <div className="sect">Tools &amp; agents</div>
             <div className="seg-center">
             <div className="seg">
               <button className={toolsTab === "mcps" ? "on" : ""} onClick={() => setToolsTab("mcps")}>
                 MCPs{agent.mcps.length > 0 && ` (${agent.mcps.length})`}
-                {worst(mine.filter((i) => i.kind === "mcp")) && <span className={`dot ${worst(mine.filter((i) => i.kind === "mcp"))}`} />}
+                {worst(mine.filter(ofServer)) && <span className={`dot ${worst(mine.filter(ofServer))}`} />}
               </button>
               <button className={toolsTab === "sub-agents" ? "on" : ""} onClick={() => setToolsTab("sub-agents")}>
                 Sub-Agents{agent["sub-agents"].length > 0 && ` (${agent["sub-agents"].length})`}

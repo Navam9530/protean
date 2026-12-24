@@ -2,13 +2,10 @@ import { useEffect, useState } from "react";
 import { Eye, EyeOff, LogOut, Pencil, Plus, Star, Trash2, X } from "lucide-react";
 import { askKey, getConnectionUsage, type ChangeKey, type Connection, type Effort, type Provider, type Usage } from "../../backend";
 import { PROVIDERS, useModels } from "../../state/models";
-import { useConfiguration } from "../../state/configuration";
 import InfoTip from "../../components/InfoTip";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import KeyDialog from "./KeyDialog";
 import ChatgptDialog from "./ChatgptDialog";
-
-const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
 
 const hostOf = (url: string) => { try { return new URL(url).host; } catch { return url; } };
 
@@ -24,9 +21,7 @@ function Row({ c, onEdit, onAgain, onSignOut, onDelete, onChangeDefault }: {
 }) {
   const [key, setKey] = useState<string | null>(null); // the key, while it is shown
   const [problem, setProblem] = useState<string | null>(null);
-  const catalogue = useConfiguration((s) => s.catalogue);
-  useEffect(() => { void useConfiguration.getState().loadCatalogue(); }, []);
-  const models = catalogue?.[c.provider] ?? [];
+  const models = useModels((m) => m.suggestions[c.provider]) ?? [];
   async function toggle() {
     if (key !== null) { setKey(null); return; }
     try { setKey(await askKey(c.id)); setProblem(null); } catch (e) { setProblem((e as Error).message); }
@@ -72,6 +67,7 @@ function Row({ c, onEdit, onAgain, onSignOut, onDelete, onChangeDefault }: {
 function DefaultModel({ c, models, onSave }: { c: Connection; models: string[]; onSave: (patch: ChangeKey) => void }) {
   const [model, setModel] = useState(c.defaultModel ?? "");
   const [effort, setEffort] = useState<Effort | "">(c.defaultEffort ?? "");
+  const { efforts, defaultEffort } = useModels();
   const changed = model.trim() !== (c.defaultModel ?? "") || effort !== (c.defaultEffort ?? "");
   return (
     <form className="conn-key" style={{ display: "flex", gap: 10, alignItems: "flex-end", userSelect: "auto" }}
@@ -84,8 +80,8 @@ function DefaultModel({ c, models, onSave }: { c: Connection; models: string[]; 
       <div className="field" style={{ margin: 0 }}>
         <label>Default effort</label>
         <select className="select" value={effort} onChange={(e) => setEffort(e.target.value as Effort | "")}>
-          <option value="">medium (default)</option>
-          {EFFORTS.map((x) => <option key={x} value={x}>{x}</option>)}
+          <option value="">{defaultEffort} (default)</option>
+          {efforts.map((x) => <option key={x} value={x}>{x}</option>)}
         </select>
       </div>
       <button className="btn primary" type="submit" disabled={!changed || !model.trim()}>Save</button>
@@ -170,7 +166,7 @@ export default function Models() {
             : "This removes the key from this device. Agents that use it will be told it is gone when they run. It does not revoke the key at the provider."}
           {usage && usageCount(usage) > 0 && (
             <p className="hint" style={{ color: "#e6c58a" }}>
-              {Object.keys({ ...usage.direct, ...usage.viaDefault }).length} famil{Object.keys({ ...usage.direct, ...usage.viaDefault }).length === 1 ? "y" : "ies"} use{" "}
+              {Object.keys({ ...usage.direct, ...usage.viaDefault }).length} famil{Object.keys({ ...usage.direct, ...usage.viaDefault }).length === 1 ? "y" : "ies"} {Object.keys({ ...usage.direct, ...usage.viaDefault }).length === 1 ? "uses" : "use"}{" "}
               it (including through the default model): {usageCount(usage)} agent{usageCount(usage) === 1 ? "" : "s"} in total.
             </p>
           )}

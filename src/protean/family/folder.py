@@ -21,6 +21,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Literal
 
+from protean import config
 from protean.core.errors import INTERNAL, AppError
 from protean.core.storage import read_json
 from protean.family import ignore
@@ -66,6 +67,31 @@ def agent_dicts(family: dict[str, Any]) -> Iterator[dict[str, Any]]:
         if isinstance(agent, dict):
             yield agent
             stack += agent.get("sub-agents") or []
+
+
+def agent_ids(family: dict[str, Any]) -> list[str]:
+    return [a["id"] for a in agent_dicts(family) if isinstance(a.get("id"), str)]
+
+
+def family_names() -> list[str]:
+    """Every family or draft on this machine, once each."""
+    names: set[str] = set()
+    for root in (config.FAMILIES_DIR, config.DRAFTS_DIR):
+        if root.is_dir():
+            names |= {
+                p.name
+                for p in root.iterdir()
+                if not p.name.startswith(".") and (p / "family.json").is_file()
+            }
+    return sorted(names)
+
+
+def current(name: str) -> Literal["draft", "family"]:
+    """Which copy of a family is the current one: its draft when there is one, else the saved
+    family (which may not exist either). A name is taken once, so the two are one family."""
+    if (config.DRAFTS_DIR / name / "family.json").is_file():
+        return "draft"
+    return "family"
 
 
 def find_mcp(

@@ -3,7 +3,7 @@ import { ChevronDown, ChevronRight, Sparkles, X } from "lucide-react";
 import InfoTip from "../components/InfoTip";
 import Issues from "../components/Issues";
 import RevealButton from "../components/RevealButton";
-import { askSkillValues } from "../backend";
+import { askSkillValue } from "../backend";
 import { mark, ofField, worst } from "../state/issues";
 import { useStore } from "../state/store";
 import type { Skill } from "../types/family";
@@ -16,7 +16,6 @@ export default function SkillRow({ draft, agentId, skill, issues, onChange, onRe
   draft: string; agentId: string; skill: Skill; issues: Issue[]; onChange: (s: Skill) => void; onRemove: () => void;
 }) {
   const focus = useStore((s) => s.focus);
-  const scope = useStore((s) => s.materialized) ? "draft" : "family"; // a saved family has no draft folder until it is edited
   const [open, setOpen] = useState(worst(issues) === "error");
   const row = useRef<HTMLDivElement>(null);
   useEffect(() => { // a click on an issue in the save dialog
@@ -41,8 +40,8 @@ export default function SkillRow({ draft, agentId, skill, issues, onChange, onRe
             <label>Environment variables
               <InfoTip text="What this skill's scripts need. The names go into family.json. The values stay on this device, in your keys folder, and are never published." />
             </label>
-            <KeyValueEditor names={skill.env ?? []} values={skill.envValues ?? {}} stored={skill.envStored} ask={() => askSkillValues(scope, draft, agentId, skill.id)} namePlaceholder="GITHUB_TOKEN" valuePlaceholder="value" issues={env}
-              onChange={(env, envValues) => onChange({ ...skill, env: env.length ? env : undefined, envValues })} />
+            <KeyValueEditor names={skill.env ?? []} values={skill.envValues ?? {}} stored={skill.envStored} origin={skill.envOrigin} ask={(key) => askSkillValue(draft, agentId, skill.id, key)} namePlaceholder="GITHUB_TOKEN" valuePlaceholder="value" issues={env}
+              onChange={(env, envValues, envStored, envOrigin) => onChange({ ...skill, env: env.length ? env : undefined, envValues, envStored, envOrigin })} />
           </div>
         </div>
       )}

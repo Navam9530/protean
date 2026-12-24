@@ -11,8 +11,8 @@ from helpers import alive
 from protean import config
 from protean.family import values
 from protean.family.schemas import McpEntry
-from protean.runtime import headers
-from protean.runtime.failure import Failure
+from protean.runtime.mcp import headers
+from protean.runtime.mcp.failure import Failure
 
 
 def entry(**fields) -> McpEntry:

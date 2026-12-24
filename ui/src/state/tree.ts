@@ -5,17 +5,18 @@ export const NODE_H = 76;
 const GAP_X = 130;
 const GAP_Y = 36;
 
-export function newAgent(id: string, name: string): Agent {
+export function newAgent(id: string, name: string, description: string): Agent {
   return {
     id,
     name,
-    description: "",
+    description,
     position: { x: 0, y: 0 },
     mcps: [],
     skills: [],
     hooks: [],
     "sub-agents": [],
     prompt: "",
+    runtime: {},
   };
 }
 

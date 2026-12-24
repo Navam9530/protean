@@ -12,7 +12,7 @@ folders, so publishing and exporting can never carry them.
 The `oauth` key holds two things with two owners. `clientSecret` is the secret of the OAuth client a
 person registered themselves (`oauth.clientId` in family.json): the editor sends it with the other
 values, so `read` returns it and `write` writes it, and only while the entry has a client id. The rest
-is what a sign-in to the MCP server leaves (tokens, the registered client: see runtime/oauth.py),
+is what a sign-in to the MCP server leaves (tokens, the registered client: see runtime/mcp/oauth.py),
 which this module does not own: `read` never returns it (the editor must never see a token), and
 `write` keeps it, rewriting the other keys around it and deleting the file only when nothing is
 left in it. Both modules read, change and write this file with no `await` between, on the event
@@ -20,7 +20,7 @@ loop, so their writes never interleave, and each leaves the other's part of `oau
 `fork`, `promote` and `delete` carry the whole file because they act on the whole folder.
 
 Values do not travel in the answers of the API, except one entry at a time and only when asked
-(`entry_mcp`, `entry_env`: the editor's eye button). What a draft or a family answers with is
+(`one`: the editor's eye button). What a draft or a family answers with is
 `stored`: which names have a value. What the editor sends back is the values it knows (typed or
 revealed): `write` applies them to what is stored, so a value nobody touched is never sent and
 never lost.
@@ -39,6 +39,7 @@ from typing import Literal
 from pydantic import Field
 
 from protean import config
+from protean.core.patterns import ID_PATTERN
 from protean.core.schemas import CamelModel
 from protean.core.storage import read_json, write_json_atomic
 
@@ -79,6 +80,20 @@ class Stored(CamelModel):
     hooks: dict[str, dict[str, list[str]]] = Field(default_factory=dict)
 
 
+class Move(CamelModel):
+    """An MCP server, skill or hook whose kept values are somewhere else now: its agent or itself
+    has a new id, or some of its names do. The editor says so, so that the values and sign-in it
+    never saw go along."""
+
+    kind: Literal["mcps", "skills", "hooks"]
+    was_agent_id: str = Field(pattern=ID_PATTERN)  # the ids become file paths
+    was_item_id: str = Field(pattern=ID_PATTERN)
+    agent_id: str = Field(pattern=ID_PATTERN)
+    item_id: str = Field(pattern=ID_PATTERN)
+    # by "clientHeaders", "serverEnv" (a server) or "env" (a skill, a hook): new name -> old name
+    names: dict[str, dict[str, str]] = Field(default_factory=dict)
+
+
 Scope = Literal["draft", "family"]
 McpNames = dict[
     tuple[str, str], tuple[list[str], list[str], bool]
@@ -87,7 +102,7 @@ SkillNames = dict[tuple[str, str], list[str]]  # (agent, skill) -> env
 HookNames = dict[tuple[str, str], list[str]]  # (agent, hook) -> env
 
 
-SIGN_IN = "oauth"  # the key of an MCP entry's file that holds the client secret and, owned by runtime/oauth.py, the sign-in
+SIGN_IN = "oauth"  # the key of an MCP entry's file that holds the client secret and, owned by runtime/mcp/oauth.py, the sign-in
 CLIENT_SECRET = (
     "clientSecret"  # inside it: the secret of the client the person registered
 )
@@ -156,7 +171,7 @@ def _env_values(data: dict) -> dict[str, str]:
 
 def read(scope: Scope, name: str) -> Secrets:
     """Every value stored, for the code that runs the family. Not for an answer of the API: that is
-    `stored` (the names), `entry_mcp` and `entry_env` (one entry's values, when asked)."""
+    `stored` (the names) and `one` (a single value, when asked)."""
     out = Secrets()
     root = folder(scope, name)
     for path in sorted((root / "mcps").glob("*/*.json")):
@@ -199,23 +214,29 @@ def stored(scope: Scope, name: str) -> Stored:
     return out
 
 
-def entry_mcp(scope: Scope, name: str, agent_id: str, mcp_id: str) -> McpValues:
-    """The values of one MCP server: what the editor's eye button asks for. The ids are checked
-    by the caller, so they cannot name a place outside the keys folder."""
-    path = folder(scope, name) / "mcps" / agent_id / f"{mcp_id}.json"
-    return _mcp_values(read_json(path) or {})
+Group = Literal["headers", "env", "oauth"]
 
 
-def entry_env(
+def one(
     scope: Scope,
     name: str,
-    kind: Literal["skills", "hooks"],
+    kind: Literal["mcps", "skills", "hooks"],
     agent_id: str,
     item_id: str,
-) -> dict[str, str]:
-    """The environment values of one skill or hook (the ids are checked by the caller)."""
-    path = folder(scope, name) / kind / agent_id / f"{item_id}.json"
-    return _env_values(read_json(path) or {})
+    group: Group,
+    key: str,
+) -> str | None:
+    """One kept value of a server, skill or hook, or None: what the editor's eye button asks for,
+    and no more. A skill or hook has only "env"; "oauth" has `clientSecret`, the secret of a
+    server's OAuth client. The ids are checked by the caller, so they cannot name a place outside
+    the keys folder."""
+    data = read_json(folder(scope, name) / kind / agent_id / f"{item_id}.json") or {}
+    if kind != "mcps":
+        return _env_values(data).get(key)
+    found = _mcp_values(data)
+    if group == "oauth":
+        return found.oauth_client_secret if key == "clientSecret" else None
+    return (found.client_headers if group == "headers" else found.server_env).get(key)
 
 
 def _merged(
@@ -225,6 +246,38 @@ def _merged(
     one given empty is cleared, one not given keeps its value. A name not listed has none."""
     now = {n: given[n] if n in given else old.get(n, "") for n in names}
     return {n: v for n, v in now.items() if v}
+
+
+def _renamed(data: dict, renames: dict[str, str]) -> dict:
+    """`data` (name -> value) with `renames` (new name -> old name) applied all at once."""
+    gone = {*renames, *renames.values()}
+    out = {k: v for k, v in data.items() if k not in gone}
+    out.update({new: data[old] for new, old in renames.items() if old in data})
+    return out
+
+
+def move(scope: Scope, name: str, moves: list[Move]) -> None:
+    """Take the kept values (and sign-ins) to where `moves` says they are now. All are read before
+    any is written, so two can swap. One already moved is left alone."""
+    root = folder(scope, name)
+    found = []
+    for m in moves:
+        source = root / m.kind / m.was_agent_id / f"{m.was_item_id}.json"
+        data = read_json(source)
+        if data is None:
+            continue
+        if m.kind == "mcps":
+            for field, renames in m.names.items():
+                if field in data:
+                    data[field] = _renamed(data[field], renames)
+        else:
+            data = _renamed(data, m.names.get("env", {}))
+        found.append((source, root / m.kind / m.agent_id / f"{m.item_id}.json", data))
+    for source, _, _ in found:
+        source.unlink(missing_ok=True)
+    for _, target, data in found:
+        write_json_atomic(target, data)
+    _prune(root)
 
 
 def write(scope: Scope, name: str, family: dict, secrets: Secrets) -> None:

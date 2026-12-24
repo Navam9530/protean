@@ -17,7 +17,7 @@ from typing import ClassVar
 
 import httpx2
 
-from protean.models.catalogue import Catalogue
+from protean.providers.catalogue import Catalogue
 
 SOURCE = "https://models.dev/api.json"
 PROVIDERS = ("anthropic", "openai", "google")

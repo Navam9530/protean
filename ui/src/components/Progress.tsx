@@ -10,7 +10,8 @@ export type AgentState = "running" | "ok" | "warning" | "error";
 /** One MCP server or hook command while it is started or read: `detail` is what is being started, then what was seen. */
 export interface Ready { kind: "mcp" | "hook"; agentId: string; id: string; state: AgentState; message?: string; detail?: string }
 export interface Run {
-  stages: Stage[]; warnings: string[]; error: string | null; running: boolean;
+  stages: Stage[]; warnings: { stage?: string; text: string }[]; // stage: the step that raised it
+  error: string | null; running: boolean;
   ready: Ready[]; // the servers and hook commands of the readiness stage, in the order they first reported
   issues: Issue[]; // where each problem of the error is, when the backend says
   tree: Agent | null; // the family's agents, once family.json has been read
@@ -58,7 +59,10 @@ export function useRun() {
         const note = `${data.done} of ${data.total} files`;
         return { ...r, stages: r.stages.map((x) => (x.id === data.id ? { ...x, note } : x)) };
       }
-      if (event === "warning") return { ...r, warnings: [...r.warnings, data.message], log: log(data.message, "warn") };
+      if (event === "warning") { // a step sends its warnings while it runs
+        const stage = [...r.stages].reverse().find((s) => s.state === "running")?.id;
+        return { ...r, warnings: [...r.warnings, { stage, text: data.message }], log: log(data.message, "warn") };
+      }
       if (event === "tree") return { ...r, tree: data.agents as Agent };
       if (event === "agent") {
         const state = data.state === "warning" ? "warning" : data.state;
@@ -112,6 +116,11 @@ function ReadyRows({ run }: { run: Run }) {
   );
 }
 
+function Warnings({ of }: { of: Run["warnings"] }) {
+  if (of.length === 0) return null;
+  return <ul className="stage-warnings">{of.map((w, i) => <li key={i}>{w.text}</li>)}</ul>;
+}
+
 export function StageList({ run }: { run: Run }) {
   if (run.stages.length === 0 && !run.error && !run.running) return null;
   return (
@@ -123,12 +132,11 @@ export function StageList({ run }: { run: Run }) {
             <span>{LABELS[s.id] ?? s.id}</span>
             {s.note && <em>{s.note}</em>}
             {s.id === "readiness" && run.ready.length > 0 && <ReadyRows run={run} />}
+            <Warnings of={run.warnings.filter((w) => w.stage === s.id)} />
           </li>
         ))}
       </ul>
-      {run.warnings.length > 0 && (
-        <ul className="stage-warnings">{run.warnings.map((w, i) => <li key={i}><AlertTriangle size={12} /> {w}</li>)}</ul>
-      )}
+      <Warnings of={run.warnings.filter((w) => !w.stage)} />
       {run.error && <div className="mp-error"><AlertTriangle size={14} /> {run.error}</div>}
     </div>
   );

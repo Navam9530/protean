@@ -13,9 +13,10 @@ from chatgpt_fake import address, form, openai, status_of
 from helpers import Events, read_stream
 
 from protean import config
-from protean.integrations.openai import oauth
-from protean.models import chatgpt, store
-from protean.models.schemas import ApiKey, Connection, OAuth
+from protean.providers import chatgpt
+from protean.providers import connections as store
+from protean.providers import openai_oauth as oauth
+from protean.providers.schemas import ApiKey, Connection, OAuth
 
 URL = "/api/models"
 SIGN_IN = f"{URL}/openai/chatgpt/sign-in"
@@ -96,7 +97,7 @@ def test_signing_in_through_the_app(live, caplog) -> None:
         "signedOut": False,
         "default": False,
     }
-    assert httpx2.get(live + URL).json() == [made]
+    assert httpx2.get(live + URL).json()["connections"] == [made]
     assert token.call_count == 1
     kept = json.loads(config.MODELS_FILE.read_text())[0]["credential"]
     assert (kept["access"], kept["refresh"]) == (
@@ -298,7 +299,7 @@ def test_removing_a_sign_in_ends_it_at_openai_first(client) -> None:
         "token_type_hint": "refresh_token",
         "client_id": "client-1",
     }
-    assert client.get(URL).json() == []
+    assert client.get(URL).json()["connections"] == []
 
 
 @pytest.mark.parametrize(
@@ -323,7 +324,7 @@ def test_a_sign_in_is_removed_even_when_openai_cannot_be_asked_and_that_is_said(
         200,
         {"revoked": False},
     )  # for the person to be told
-    assert client.get(URL).json() == []  # removed all the same
+    assert client.get(URL).json()["connections"] == []  # removed all the same
     assert "did not confirm" in caplog.text
     for secret in TOKENS:
         assert secret not in caplog.text + got.text
@@ -333,7 +334,7 @@ def test_removing_a_sign_in_that_has_ended_asks_nothing_of_openai(client) -> Non
     gone = ended_of()
     with httpx2_respx.mock:  # a call would be an error: nothing is mocked
         assert client.delete(f"{URL}/{gone.id}").status_code == 204
-    assert client.get(URL).json() == []
+    assert client.get(URL).json()["connections"] == []
 
 
 # ---- signing out, which keeps the account ----------------------------------------------------------
@@ -358,7 +359,9 @@ def test_signing_out_ends_the_sign_in_and_keeps_the_account(client) -> None:
         "revoked": True,
     }
     assert form(revoked)["token"] == "old-rt"
-    assert client.get(URL).json() == [got.json()["connection"]]  # still in the list
+    assert client.get(URL).json()["connections"] == [
+        got.json()["connection"]
+    ]  # still in the list
     kept = json.loads(config.MODELS_FILE.read_text())[0]["credential"]
     assert kept["clientId"] == "client-1" and "access" not in kept
     for secret in TOKENS:
@@ -400,7 +403,7 @@ def test_an_ended_sign_in_is_shown_without_a_token_end_and_can_be_changed(
     client,
 ) -> None:
     gone = ended_of(background=True)
-    listed = client.get(URL).json()[0]
+    listed = client.get(URL).json()["connections"][0]
     assert listed["ended"] is True and "expiresAt" not in listed
     assert "signedOut" in listed and listed["signedOut"] is False  # OpenAI ended it
     got = client.patch(

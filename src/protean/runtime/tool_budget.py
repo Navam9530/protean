@@ -8,15 +8,14 @@ import asyncio
 import json
 from collections.abc import AsyncGenerator
 
-from protean.configuration import store as configuration_store
-from protean.configuration.schemas import Effective
 from protean.core.errors import INVALID_FAMILY, AppError
 from protean.core.sse import Event
+from protean.family import settings as settings_store
 from protean.family.issue import Issue
 from protean.family.schemas import Agent, Family, McpEntry, walk_agents
-from protean.models import store as models_store
-from protean.models import tokens
-from protean.runtime import builtin_tools
+from protean.providers import connections as connections_store
+from protean.providers import token_count
+from protean.runtime import agent_info, builtin_tools
 
 Listed = dict[
     tuple[str, str], list
@@ -35,12 +34,12 @@ def _served(server: McpEntry, tool) -> dict:
     }
 
 
-def definitions(agent: Agent, settings: Effective, listed: Listed) -> list[dict]:
+def definitions(agent: Agent, bash: bool, listed: Listed) -> list[dict]:
     """Every tool `agent` is given."""
     found: list[dict] = []
     if agent.sub_agents:
         found += builtin_tools.AGENT_TOOLS
-    if settings.bash.value:
+    if bash:
         found.append(builtin_tools.BASH)
     for server in agent.mcps:
         off = set(server.disabled_tools or [])
@@ -56,28 +55,26 @@ async def check(family: Family, name: str, listed: Listed) -> AsyncGenerator[Eve
     """The events of the stage, ending in an AppError when an agent's tools do not fit."""
     stage = "tools"
     yield "stage", {"id": stage, "state": "running"}
-    agents = []  # (agent, settings, tools)
+    agents = []  # (agent, its budget in percent, what it runs with, tools)
     for agent in walk_agents(family.agents):
-        settings = configuration_store.resolve(
-            name,
-            agent.id,
-            configuration_store.read(name, agent.id),
-            has_skills=bool(agent.skills),
-        )
-        if tools := definitions(agent, settings, listed):
-            agents.append((agent, settings, tools))
+        cfg = settings_store.read("draft", name, agent.id)
+        has_skills = bool(agent.skills)
+        bash = agent_info.bash_on(cfg, has_skills=has_skills)
+        if tools := definitions(agent, bash, listed):
+            info = agent_info.resolve(agent.id, cfg, has_skills=has_skills)
+            agents.append((agent, agent_info.budget_pct(cfg), info, tools))
 
     asked: dict[tuple, asyncio.Task] = {}  # agents with the same tools are counted once
     gate = asyncio.Semaphore(4)
 
     async def count(connection_id: str, model: str, tools: list[dict]):
         async with gate:
-            connection = models_store.get(connection_id)
-            return await tokens.count_tools(connection, model, tools)
+            connection = connections_store.get(connection_id)
+            return await token_count.count_tools(connection, model, tools)
 
     keys = []
-    for _, settings, tools in agents:
-        at = (settings.connection_id.value, settings.model.value)
+    for _, _, info, tools in agents:
+        at = (info.connection_id or "", info.model or "")  # set: the save checked
         key = (*at, json.dumps(tools, sort_keys=True))
         if key not in asked:
             asked[key] = asyncio.create_task(count(*at, tools))
@@ -91,12 +88,12 @@ async def check(family: Family, name: str, listed: Listed) -> AsyncGenerator[Eve
     issues: list[Issue] = []
     estimated: set[str] = set()
     largest = 0
-    for (agent, settings, tools), key in zip(agents, keys, strict=True):
+    for (agent, pct, info, tools), key in zip(agents, keys, strict=True):
         used, why = asked[key].result()
         largest = max(largest, used)
         if why:
             estimated.add(why)
-        allowed = settings.tool_budget_tokens
+        allowed = info.tool_budget_tokens
         if allowed is not None and used > allowed:
             about = "about " if why else ""
             issues.append(
@@ -106,7 +103,7 @@ async def check(family: Family, name: str, listed: Listed) -> AsyncGenerator[Eve
                     agent_id=agent.id,
                     field="toolBudgetPct",
                     message=f"Its tool definitions ({len(tools)}) take {about}{used:,} tokens, and "
-                    f"the limit is {allowed:,} ({settings.tool_budget_pct.value:g}% of the "
+                    f"the limit is {allowed:,} ({pct:g}% of the "
                     "context window). Raise the limit or give it fewer tools.",
                 )
             )

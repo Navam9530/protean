@@ -5,41 +5,45 @@ from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 
+from protean import config
 from protean.core.errors import CONFLICT, INVALID_REQUEST, AppError
 from protean.core.patterns import ConnectionId
 from protean.core.sse import Event, sse_response
-from protean.models import catalogue, chatgpt, store
-from protean.models.schemas import ApiKey, Connection, OAuth
+from protean.core.storage import read_json
+from protean.family import settings as settings_store
+from protean.family.folder import agent_ids, current, family_names
 from protean.modules.models.schemas import (
     Change,
     ChatgptSignIn,
     KeyOut,
+    ModelsOut,
     NewKey,
     Pasted,
     Public,
     Removed,
     SignedOut,
+    UsageOut,
     invalid,
     public,
 )
+from protean.providers import catalogue, chatgpt
+from protean.providers import connections as store
+from protean.providers.schemas import ApiKey, Connection, OAuth
 
 router = APIRouter(prefix="/models", tags=["models"])
 
 
-@router.get("", response_model=list[Public], response_model_exclude_none=True)
-async def list_keys() -> list[Public]:
-    """The keys and sign-ins, in the order they were made. Never what they hold."""
-    return [public(c) for c in store.connections()]
-
-
-@router.get("/catalogue", response_model=dict[str, list[str]])
-async def get_catalogue() -> dict[str, list[str]]:
-    """The model names to suggest for each provider, newest first, without the deprecated ones.
-    Nothing else of the catalogue leaves the backend: the UI shows only the names."""
-    return {
-        provider: [mid for mid, _ in catalogue.suggestions(provider)]
-        for provider in catalogue.load().root
-    }
+@router.get("", response_model=ModelsOut, response_model_exclude_none=True)
+async def list_keys() -> ModelsOut:
+    """Everything the Models screen shows: the keys and sign-ins, in the order they were made
+    (never what they hold), and what its forms offer (model names, without the deprecated ones,
+    and the thinking efforts). Nothing else of the catalogue leaves the backend."""
+    return ModelsOut(
+        connections=[public(c) for c in store.connections()],
+        models={p: catalogue.names(p) for p in catalogue.load().root},
+        efforts=list(config.EFFORTS),
+        default_effort=config.DEFAULT_EFFORT,
+    )
 
 
 @router.post(
@@ -153,6 +157,26 @@ async def sign_out(connection_id: ConnectionId) -> SignedOut:
     with the account it was, so that signing in again makes no new client. 409 for a key."""
     changed, confirmed = await chatgpt.sign_out(connection_id)
     return SignedOut(connection=public(changed), revoked=confirmed)
+
+
+@router.get("/{connection_id}/usage", response_model=UsageOut)
+async def get_usage(connection_id: ConnectionId) -> UsageOut:
+    """Where a connection is used, for the confirmation before it is removed."""
+    default = store.default_connection()
+    is_default = default is not None and default.id == connection_id
+    direct: dict[str, int] = {}
+    via_default: dict[str, int] = {}
+    for name in family_names():
+        scope = current(name)
+        root = config.DRAFTS_DIR if scope == "draft" else config.FAMILIES_DIR
+        ids = agent_ids(read_json(root / name / "family.json") or {})
+        stored = settings_store.read_all(scope, name)
+        chosen = [stored[i].connection_id if i in stored else None for i in ids]
+        if named := chosen.count(connection_id):
+            direct[name] = named
+        if is_default and (unset := chosen.count(None)):
+            via_default[name] = unset
+    return UsageOut(direct=direct, via_default=via_default)
 
 
 @router.post("/{connection_id}/key", response_model=KeyOut)

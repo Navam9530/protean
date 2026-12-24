@@ -26,8 +26,9 @@ from helpers import alive, free_port
 
 from protean import config
 from protean.family.schemas import McpEntry
-from protean.runtime import mcp, processes
+from protean.runtime import processes
 from protean.runtime.environment import child_env
+from protean.runtime.mcp import client as mcp
 
 SERVERS = Path(__file__).parent / "servers"
 LEGACY, MODERN = str(SERVERS / "legacy.py"), str(SERVERS / "modern.py")

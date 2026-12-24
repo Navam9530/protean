@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from protean import config
+from protean.core import profile
 from protean.core.errors import (
     DRAFT_EXISTS,
     INVALID_FAMILY,
@@ -15,7 +16,7 @@ from protean.core.errors import (
 from protean.family.folder import EXTRA_FILES, shipped
 from protean.family.schemas import Family, read_family
 from protean.family.validation import integrity
-from protean.identity import profile, tokens
+from protean.github import tokens
 
 
 def owned(name: str) -> None:

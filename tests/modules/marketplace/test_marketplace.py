@@ -5,7 +5,7 @@ import httpx2
 import httpx2_respx
 import pytest
 
-from protean.modules.marketplace import service
+from protean.modules.marketplace import search as service
 
 API = "https://api.github.com"
 SEARCH = f"{API}/search/repositories"

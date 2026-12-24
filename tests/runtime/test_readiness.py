@@ -13,13 +13,14 @@ import pytest
 from helpers import alive, family, free_port, good_files, make_import, parse_events
 
 from protean import config
+from protean.core import profile
 from protean.family.schemas import read_family
-from protean.identity import profile
-from protean.modules.drafts import save as saving
+from protean.modules.families import save as saving
 from protean.runtime import processes, readiness
 
 NAME = "me_code-crew"
 DRAFT = f"/api/drafts/{NAME}"
+SHOWN = f"/api/families/{NAME}"  # where it is opened
 LEGACY_FILE = Path(__file__).parent / "servers" / "legacy.py"
 LEGACY = LEGACY_FILE.read_text()
 
@@ -101,7 +102,7 @@ def make_draft(
     )
     assert r.status_code == 201, r.text
     if secrets:
-        doc = client.get(DRAFT).json()
+        doc = client.get(SHOWN).json()
         doc["secrets"] = secrets
         assert client.put(DRAFT, json=doc).status_code == 200
 
@@ -512,7 +513,7 @@ def sign_in_to(fake, home, agent: str = "lead", server_id: str = "docs") -> None
 
     from protean.family import values
     from protean.family.schemas import McpEntry
-    from protean.runtime import oauth
+    from protean.runtime.mcp import oauth
 
     server = McpEntry.model_validate(external(fake.url, server_id))
     t = oauth.target("draft", NAME, agent, server, values.McpValues())

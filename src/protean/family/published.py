@@ -28,28 +28,25 @@ def description(name: str) -> str:
 
 
 def record(
-    name: str,
-    family_version: str,
-    commit: str,
-    is_listed: bool,
-    about: str | None = None,
+    name: str, family_version: str, commit: str, about: str | None = None
 ) -> None:
-    """Remember a publish. `about` is the description the user sent; None keeps the last one."""
+    """Remember a publish, which lists the repo. `about` is the description the user sent; None
+    keeps the last one."""
     data = read_json(config.PUBLISHED_FILE) or {}
     data[name] = {
         "version": family_version,
         "commit": commit,
-        "listed": is_listed,
+        "listed": True,
         "description": description(name) if about is None else about,
     }
     write_json_atomic(config.PUBLISHED_FILE, data)
 
 
-def set_listed(name: str, is_listed: bool) -> None:
-    """After a list or unpublish. A family that was never published from here has no entry."""
+def unlisted(name: str) -> None:
+    """After an unpublish. A family that was never published from here has no entry."""
     data = read_json(config.PUBLISHED_FILE) or {}
     if isinstance(data.get(name), dict):
-        data[name]["listed"] = is_listed
+        data[name]["listed"] = False
         write_json_atomic(config.PUBLISHED_FILE, data)
 
 

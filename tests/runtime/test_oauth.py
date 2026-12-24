@@ -13,8 +13,9 @@ from oauth_fake import Fake
 from signing import NAME, drive, entry, fails, sign_in, target
 
 from protean import config
-from protean.runtime import mcp, oauth
-from protean.runtime.failure import Failure
+from protean.runtime.mcp import client as mcp
+from protean.runtime.mcp import oauth
+from protean.runtime.mcp.failure import Failure
 
 
 @pytest.fixture(autouse=True)

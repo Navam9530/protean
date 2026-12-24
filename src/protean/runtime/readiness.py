@@ -27,13 +27,14 @@ from protean.core.sse import Event
 from protean.family import values
 from protean.family.issue import Issue
 from protean.family.schemas import Family, Hook, McpEntry, walk_agents
-from protean.runtime import headers as headers_of
-from protean.runtime import oauth, shell
+from protean.runtime import shell
 from protean.runtime.environment import child_env
-from protean.runtime.failure import Failure
+from protean.runtime.mcp import headers as headers_of
+from protean.runtime.mcp import oauth
+from protean.runtime.mcp.failure import Failure
 
 if TYPE_CHECKING:  # the SDK behind it is half a second of startup: it is imported when a save first needs it
-    from protean.runtime import mcp
+    from protean.runtime.mcp import client as mcp
 
 log = logging.getLogger(__name__)
 
@@ -95,7 +96,7 @@ async def reach(
     """Start (or reach) one server with its values, as it would run, and ask it. `folder` is the
     draft's or the saved family's. What is found out on the way that must not show (headers,
     tokens) is added to `more`. Raises `Failure`."""
-    from protean.runtime import mcp
+    from protean.runtime.mcp import client as mcp
 
     env = {
         n: given.server_env[n] for n in server.server_env or [] if n in given.server_env
@@ -128,7 +129,7 @@ async def _server(
     hide: Callable[[str], str],
     listed: dict[tuple[str, str], list],
 ) -> Result:
-    from protean.runtime import mcp
+    from protean.runtime.mcp import client as mcp
 
     where = {"kind": "mcp", "agentId": agent_id, "id": server.id}
     issues: list[Issue] = []
@@ -214,7 +215,7 @@ async def _hook(
 def _duplicate_ports(family: Family) -> dict[tuple[str, str], str]:
     """The harness http servers that use a port another one of the family already uses: they cannot
     both listen on it. By (agent id, server id), with what to say."""
-    from protean.runtime import mcp
+    from protean.runtime.mcp import client as mcp
 
     claimed: dict[int, str] = {}
     found: dict[tuple[str, str], str] = {}

@@ -53,7 +53,7 @@ export const useProfile = create<Profile>()((set, get) => {
     openAuth: () => set({ authOpen: true, login: null }),
     closeAuth: () => { void get().backToChoice(); set({ authOpen: false }); },
 
-    // The steps of a sign-in are listed in src/protean/modules/auth/login.py. This is the UI's part:
+    // The steps of a sign-in are listed in src/protean/modules/account/github_login.py. This is the UI's part:
     // step 1 (the blank tab), step 2 (the stream), steps 5-6 (the code arrives; show it, point the tab) and step 12 (done).
     startLogin: async () => {
       // Step 1: open the tab now, inside the click, or the popup blocker stops it; point it at GitHub once we have the URL.
@@ -64,7 +64,7 @@ export const useProfile = create<Profile>()((set, get) => {
       set({ login: { state: "pending" } });
       try {
         // Step 2: the backend polls GitHub (steps 8-9) and tells us: `code` when the person is to approve it, then `done`.
-        const done = await stream<{ profile: ProfileData }>("/auth/github/device", undefined, (event, data) => {
+        const done = await stream<{ profile: ProfileData }>("/profile/github/sign-in", undefined, (event, data) => {
           if (event !== "code") return; // steps 5-6: show the code (the dialog does) and point the tab at GitHub
           set({ login: { state: "pending", userCode: data.userCode, verificationUri: data.verificationUri, expiresAt: Date.now() + data.expiresIn * 1000 } });
           if (tab && data.verificationUri) { tab.opener = null; tab.location.href = data.verificationUri; sent = true; }
@@ -88,7 +88,7 @@ export const useProfile = create<Profile>()((set, get) => {
       set({ login: null });
     },
     logout: async () => {
-      try { apply(await api<ProfileData>("/auth/github/logout", "POST")); }
+      try { apply(await api<ProfileData>("/profile/github/sign-out", "POST")); }
       catch (e) { set({ loadError: (e as Error).message }); }
     },
     continueWithHostname: async () => {

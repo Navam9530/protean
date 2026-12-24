@@ -7,8 +7,8 @@ import logging
 import pytest
 
 from protean import config
-from protean.models import store
-from protean.models.schemas import Connection, OAuth
+from protean.providers import connections as store
+from protean.providers.schemas import Connection, OAuth
 
 URL = "/api/models"
 SECRET = "sk-ant-api03-SECRET-ONE"
@@ -40,7 +40,7 @@ def sign_in(label="ChatGPT (me@x.test)") -> Connection:
 
 # ---- adding and listing --------------------------------------------------------------------------
 def test_there_are_no_keys_at_first(client) -> None:
-    assert client.get(URL).json() == []
+    assert client.get(URL).json()["connections"] == []
 
 
 def test_a_key_is_added_and_the_answer_does_not_hold_it(client, home) -> None:
@@ -66,13 +66,13 @@ def test_the_list_is_in_the_order_they_were_made_and_holds_no_key(client) -> Non
     add(client, "Personal", key="sk-ant-api03-SECRET-TWO")
     sign_in()
     listed = client.get(URL)
-    assert [c["label"] for c in listed.json()] == [
+    assert [c["label"] for c in listed.json()["connections"]] == [
         "Work",
         "Personal",
         "ChatGPT (me@x.test)",
     ]
-    assert listed.json()[2] == {
-        "id": listed.json()[2]["id"],
+    assert listed.json()["connections"][2] == {
+        "id": listed.json()["connections"][2]["id"],
         "provider": "openai",
         "label": "ChatGPT (me@x.test)",
         "type": "oauth",
@@ -111,7 +111,7 @@ def test_a_base_url_on_another_provider_is_refused(client) -> None:
     r = add(client, "Proxy", "anthropic", baseUrl="https://proxy.example/v1")
     assert (r.status_code, r.json()["error"]["code"]) == (422, "invalid_request")
     assert "only an OpenAI key has a base URL" in r.json()["error"]["message"]
-    assert client.get(URL).json() == []
+    assert client.get(URL).json()["connections"] == []
 
 
 def test_the_same_label_twice_for_one_provider_is_a_409(client) -> None:
@@ -119,7 +119,7 @@ def test_the_same_label_twice_for_one_provider_is_a_409(client) -> None:
     r = add(client, "WORK")
     assert (r.status_code, r.json()["error"]["code"]) == (409, "already_exists")
     assert add(client, "Work", "openai").status_code == 201  # another provider
-    assert len(client.get(URL).json()) == 2
+    assert len(client.get(URL).json()["connections"]) == 2
 
 
 @pytest.mark.parametrize(
@@ -137,7 +137,7 @@ def test_the_same_label_twice_for_one_provider_is_a_409(client) -> None:
 def test_a_request_that_is_not_right_is_a_422(client, body) -> None:
     r = client.post(URL, json=body)
     assert (r.status_code, r.json()["error"]["code"]) == (422, "invalid_request")
-    assert client.get(URL).json() == []
+    assert client.get(URL).json()["connections"] == []
 
 
 # ---- changing and removing -------------------------------------------------------------------------
@@ -173,7 +173,10 @@ def test_a_change_that_makes_it_wrong_is_refused_and_changes_nothing(client) -> 
     assert "only an OpenAI key has a base URL" in r.json()["error"]["message"]
     assert SECRET not in r.text
     assert client.patch(one, json={"key": " "}).status_code == 422
-    assert [c["label"] for c in client.get(URL).json()] == ["Other", "Work"]
+    assert [c["label"] for c in client.get(URL).json()["connections"]] == [
+        "Other",
+        "Work",
+    ]
     assert other["id"] != made["id"]
 
 
@@ -200,7 +203,7 @@ def test_a_key_is_deleted_once(client) -> None:
     made = add(client).json()
     one = f"{URL}/{made['id']}"
     assert client.delete(one).status_code == 204
-    assert client.get(URL).json() == []
+    assert client.get(URL).json()["connections"] == []
     assert client.delete(one).status_code == 404
     assert client.patch(one, json={"label": "x"}).status_code == 404
 
@@ -290,9 +293,15 @@ def test_a_provider_without_a_preferred_model_cannot_be_made_default_alone(
     assert r.status_code == 422 and "preferred" in r.json()["error"]["message"]
 
 
-def test_the_catalogue_gives_only_the_names_worth_offering(client) -> None:
-    assert client.get(f"{URL}/catalogue").json() == {
-        "anthropic": ["claude-fable-5-2"],
-        "openai": ["gpt-new", "gpt-4o"],
-        "google": ["gemini-x"],
+def test_the_list_offers_only_the_names_worth_offering(client) -> None:
+    got = client.get(URL).json()
+    assert got == {
+        "connections": [],
+        "models": {
+            "anthropic": ["claude-fable-5-2"],
+            "openai": ["gpt-new", "gpt-4o"],
+            "google": ["gemini-x"],
+        },
+        "efforts": ["low", "medium", "high", "xhigh", "max"],
+        "defaultEffort": "medium",
     }

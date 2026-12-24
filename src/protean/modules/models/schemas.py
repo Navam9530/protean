@@ -14,8 +14,8 @@ from pydantic import (
 from protean.core.errors import INVALID_REQUEST, AppError
 from protean.core.patterns import CONNECTION_ID_PATTERN
 from protean.core.schemas import CamelModel
-from protean.models import catalogue
-from protean.models.schemas import (
+from protean.providers import catalogue
+from protean.providers.schemas import (
     ApiKey,
     Connection,
     DefaultEffort,
@@ -182,6 +182,22 @@ class Pasted(_Body):
     """The address the browser ended at."""
 
     url: str
+
+
+class ModelsOut(CamelModel):
+    connections: list[Public]
+    models: dict[str, list[str]]  # names to suggest, by provider
+    efforts: list[str]
+    default_effort: str
+
+
+class UsageOut(CamelModel):
+    """Where a connection is used, for the confirmation before it is removed: by name, how many
+    agents rely on it directly, and (only when it is the default) how many more inherit it because
+    they have none of their own."""
+
+    direct: dict[str, int]
+    via_default: dict[str, int]
 
 
 class KeyOut(CamelModel):

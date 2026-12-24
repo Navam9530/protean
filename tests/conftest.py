@@ -18,9 +18,9 @@ from helpers import free_port, small_catalogue
 
 from protean import config
 from protean.app import create_app
-from protean.identity import profile
-from protean.identity import tokens as github_tokens
-from protean.models import catalogue, tokens
+from protean.core import profile
+from protean.github import tokens as github_tokens
+from protean.providers import catalogue, token_count
 
 
 @pytest.fixture(autouse=True)
@@ -31,7 +31,7 @@ def no_token_counting(monkeypatch: pytest.MonkeyPatch) -> None:
     async def unreachable(*_) -> dict:
         raise httpx2.ConnectError("no network in tests")
 
-    monkeypatch.setattr(tokens, "_ask", unreachable)
+    monkeypatch.setattr(token_count, "_ask", unreachable)
 
 
 @pytest.fixture

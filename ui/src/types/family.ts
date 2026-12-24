@@ -1,5 +1,12 @@
 // Mirrors family.json (schema v1). Tool lists are never stored.
+// `key` and the `...Origin` maps are UI only: they say which thing is which after a rename, so that
+// the autosave can tell the backend where its kept values are now (see movesBetween in backend.ts).
+/** Name -> what it was called when it was first known. A name not listed was never renamed. */
+export type Origin = Record<string, string>;
 export interface McpEntry {
+  key?: string;
+  clientHeaderOrigin?: Origin;
+  serverEnvOrigin?: Origin;
   id: string;
   managedBy: "harness" | "external";
   transport?: "http" | "stdio"; // not set when external
@@ -22,10 +29,13 @@ export interface McpEntry {
   serverEnvStored?: string[];
   oauthClientSecretStored?: boolean;
   disabledTools?: string[];
+  timeout?: number; // UI only: this device's seconds per tool call; travels with the agent's runtime settings
   toolAliases?: Record<string, string>;
 }
 
 export interface Skill {
+  key?: string;
+  envOrigin?: Origin;
   id: string;
   env?: string[]; // names of the environment variables its scripts need
   envValues?: Record<string, string>; // UI only: the values the editor knows; they are kept in the keys folder, never in family.json
@@ -34,6 +44,8 @@ export interface Skill {
 
 /** Of an agent: when `event` happens to it, run the command `action` (with sh -c). */
 export interface Hook {
+  key?: string;
+  envOrigin?: Origin;
   id: string; // names the hook within its agent; its environment variable values are kept under it
   event: string;
   action: string; // the command
@@ -42,6 +54,16 @@ export interface Hook {
   envValues?: Record<string, string>; // UI only: the values the editor knows; they are kept in the keys folder, never in family.json
   envStored?: string[]; // UI only: the names that have a value the editor has not seen
 }
+
+/** This device's own settings for an agent: only what the person changed. */
+export interface AgentSettings {
+  connectionId?: string; model?: string; contextWindow?: number; effort?: Effort;
+  compactionPct?: number; summarizationPrompt?: string; color?: string;
+  maxActiveInstances?: number; maxBackgroundInstances?: number;
+  bash?: boolean; bashTimeoutSeconds?: number; toolBudgetPct?: number;
+}
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface Agent {
   id: string;
@@ -55,6 +77,8 @@ export interface Agent {
   "sub-agents": Agent[];
   /** Lives in prompts/<id>.md, not in family.json. */
   prompt?: string;
+  /** Lives on this device (~/.protean/configuration), never in family.json. */
+  runtime?: AgentSettings;
 }
 
 /** The open draft. `name` is <owner>_<repo>, the folder name; it is UI only and never in family.json. */

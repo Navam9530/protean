@@ -3,7 +3,7 @@ from fastapi.responses import StreamingResponse
 
 from protean.core.patterns import Name
 from protean.core.sse import sse_response
-from protean.modules.publish import service
+from protean.modules.publish import push as service
 from protean.modules.publish.schemas import ListedOut, PublishForm, PublishRequest
 
 router = APIRouter(prefix="/families", tags=["publish"])
@@ -28,15 +28,10 @@ async def publish_family(
     return sse_response(service.publish(name, body or PublishRequest()))
 
 
-@router.post("/{name}/publish/topic", response_model=ListedOut)
-async def list_in_marketplace(name: Name) -> ListedOut:
-    """List the published repo in the marketplace again (add the `agents-marketplace` topic).
-    Only on the user's say-so: publishing never re-adds it by itself."""
-    return ListedOut(listed=await service.set_listed(name, True))
-
-
 @router.delete("/{name}/publish", response_model=ListedOut)
 async def unpublish_family(name: Name) -> ListedOut:
     """Unpublish: remove the `agents-marketplace` topic so the repo leaves the marketplace.
-    The repo, its history and the local family stay. Protean never deletes a repo."""
-    return ListedOut(listed=await service.set_listed(name, False))
+    The repo, its history and the local family stay, and publishing again lists it.
+    Protean never deletes a repo."""
+    await service.unpublish(name)
+    return ListedOut(listed=False)
