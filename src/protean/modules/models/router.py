@@ -8,7 +8,7 @@ from pydantic import ValidationError
 from protean.core.errors import CONFLICT, INVALID_REQUEST, AppError
 from protean.core.patterns import ConnectionId
 from protean.core.sse import Event, sse_response
-from protean.models import chatgpt, store
+from protean.models import catalogue, chatgpt, store
 from protean.models.schemas import ApiKey, Connection, OAuth
 from protean.modules.models.schemas import (
     Change,
@@ -32,6 +32,16 @@ async def list_keys() -> list[Public]:
     return [public(c) for c in store.connections()]
 
 
+@router.get("/catalogue", response_model=dict[str, list[str]])
+async def get_catalogue() -> dict[str, list[str]]:
+    """The model names to suggest for each provider, newest first, without the deprecated ones.
+    Nothing else of the catalogue leaves the backend: the UI shows only the names."""
+    return {
+        provider: [mid for mid, _ in catalogue.suggestions(provider)]
+        for provider in catalogue.load().root
+    }
+
+
 @router.post(
     "", response_model=Public, response_model_exclude_none=True, status_code=201
 )
@@ -47,17 +57,21 @@ async def add_key(body: NewKey) -> Public:
 
 
 @router.patch(
-    "/{connection_id}", response_model=Public, response_model_exclude_none=True
+    "/{connection_id}",
+    response_model=list[Public],
+    response_model_exclude_none=True,
 )
-async def change_key(connection_id: ConnectionId, body: Change) -> Public:
-    """Rename a connection, replace its key, or change or take away its base URL."""
+async def change_key(connection_id: ConnectionId, body: Change) -> list[Public]:
+    """Rename a connection, replace its key, change or take away its base URL, or make it the
+    default. Answers with every connection: making one the default changes another one too."""
     current = store.get(connection_id)
     given = body.model_fields_set
-    if isinstance(current.credential, OAuth) and given - {"label", "background"}:
+    ok_for_oauth = {"label", "background", "default", "default_model", "default_effort"}
+    if isinstance(current.credential, OAuth) and given - ok_for_oauth:
         raise AppError(
             422,
             INVALID_REQUEST,
-            "A sign-in has only a label and background runs to change.",
+            "A sign-in has only a label, background runs and the default model to change.",
         )
     if not isinstance(current.credential, OAuth) and "background" in given:
         raise AppError(422, INVALID_REQUEST, "Only a sign-in has background runs.")
@@ -71,6 +85,17 @@ async def change_key(connection_id: ConnectionId, body: Change) -> Public:
             credential.pop("baseUrl", None)
         else:
             credential["baseUrl"] = body.base_url
+    default_model = (
+        body.default_model if "default_model" in given else current.default_model
+    )
+    if body.default and default_model is None:
+        default_model = catalogue.preferred(current.provider)
+        if default_model is None:
+            raise AppError(
+                422,
+                INVALID_REQUEST,
+                "The catalogue has no preferred model for this provider.",
+            )
     try:
         changed = Connection.model_validate(
             {
@@ -78,11 +103,17 @@ async def change_key(connection_id: ConnectionId, body: Change) -> Public:
                 "provider": current.provider,
                 "label": body.label or current.label,
                 "credential": credential,
+                "default": body.default if "default" in given else current.default,
+                "defaultModel": default_model,
+                "defaultEffort": body.default_effort
+                if "default_effort" in given
+                else current.default_effort,
             }
         )
     except ValidationError as exc:
         raise invalid(exc) from None
-    return public(store.replace(changed))
+    store.replace(changed)
+    return [public(c) for c in store.connections()]
 
 
 @router.delete(

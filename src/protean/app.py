@@ -19,6 +19,7 @@ from protean.core.logger import setup_logging
 from protean.core.security import install_local_guard
 from protean.core.storage import ensure_workspace
 from protean.modules.auth.router import router as auth_router
+from protean.modules.configuration.router import router as configuration_router
 from protean.modules.drafts.router import router as drafts_router
 from protean.modules.families.router import router as families_router
 from protean.modules.imports.router import router as imports_router
@@ -79,6 +80,7 @@ def create_app() -> FastAPI:
     api.include_router(mcptools_router)
     api.include_router(values_router)
     api.include_router(models_router)
+    api.include_router(configuration_router)
     app.include_router(api)
 
     if (WEB_DIST / "index.html").exists():  # built UI shipped inside the package

@@ -94,6 +94,7 @@ def test_signing_in_through_the_app(live, caplog) -> None:
         "background": True,
         "ended": False,
         "signedOut": False,
+        "default": False,
     }
     assert httpx2.get(live + URL).json() == [made]
     assert token.call_count == 1
@@ -225,19 +226,21 @@ def test_a_sign_in_is_renamed_and_its_background_runs_are_set(client) -> None:
     one = f"{URL}/{signed.id}"
     got = client.patch(one, json={"label": "Renamed", "background": True})
     assert got.status_code == 200, got.text
-    assert got.json() == {
+    assert got.json()[0] == {
         "id": signed.id,
         "provider": "openai",
         "label": "Renamed",
         "type": "oauth",
         "email": "me@x.test",
-        "expiresAt": got.json()["expiresAt"],
+        "expiresAt": got.json()[0]["expiresAt"],
         "background": True,
         "ended": False,
         "signedOut": False,
+        "default": False,
     }
     again = client.patch(one, json={"background": False})  # one field alone is enough
-    assert again.json()["background"] is False and again.json()["label"] == "Renamed"
+    assert again.json()[0]["background"] is False
+    assert again.json()[0]["label"] == "Renamed"
     kept = store.get(signed.id).credential
     assert isinstance(kept, OAuth) and (kept.access, kept.refresh) == (
         "old-at",
@@ -261,7 +264,7 @@ def test_a_sign_in_has_only_a_label_and_background_runs_to_change(client, body) 
     got = client.patch(f"{URL}/{signed.id}", json=body)
     assert (got.status_code, got.json()["error"]["code"]) == (422, "invalid_request")
     assert got.json()["error"]["message"] == (
-        "A sign-in has only a label and background runs to change."
+        "A sign-in has only a label, background runs and the default model to change."
     )
     assert store.get(signed.id) == signed  # nothing was changed, the label either
 
@@ -350,6 +353,7 @@ def test_signing_out_ends_the_sign_in_and_keeps_the_account(client) -> None:
             "background": False,
             "ended": True,
             "signedOut": True,
+            "default": False,
         },  # no `expiresAt`: there is no token
         "revoked": True,
     }
@@ -402,8 +406,19 @@ def test_an_ended_sign_in_is_shown_without_a_token_end_and_can_be_changed(
     got = client.patch(
         f"{URL}/{gone.id}", json={"label": "Renamed", "background": False}
     )
-    assert got.status_code == 200 and got.json()["label"] == "Renamed"
-    assert got.json()["ended"] is True  # renaming it does not bring it back
+    assert got.status_code == 200 and got.json()[0]["label"] == "Renamed"
+    assert got.json()[0]["ended"] is True  # renaming it does not bring it back
+
+
+def test_signing_in_again_keeps_the_default_model(live) -> None:
+    signed = sign_in_of()
+    body = {"default": True, "defaultModel": "gpt-4o"}
+    assert httpx2.patch(f"{live}{URL}/{signed.id}", json=body).status_code == 200
+    with httpx2_respx.mock as m:
+        openai(m)
+        got = stream(live, comes_back, connectionId=signed.id)
+    made = got[-1][1]["connection"]
+    assert made["default"] is True and made["defaultModel"] == "gpt-4o"
 
 
 def test_signing_in_again_after_signing_out_uses_the_saved_client(live) -> None:

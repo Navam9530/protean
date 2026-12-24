@@ -4,6 +4,8 @@ they are listed, read and deleted. Editing one means making a draft copy of it."
 import shutil
 
 from protean import config
+from protean.configuration import issues as configuration_issues
+from protean.configuration import store as configuration_store
 from protean.core.errors import NOT_FOUND, AppError
 from protean.core.storage import read_json
 from protean.family import published, values
@@ -43,14 +45,20 @@ def read(name: str) -> FamilyOut:
         family=family,
         prompts=prompts,
         stored=values.stored("family", name),
-        issues=collect(folder, family, prompts, "family", name),
+        issues=[
+            *collect(folder, family, prompts, "family", name),
+            *configuration_issues.collect(name, family),
+        ],
     )
 
 
 def delete(name: str) -> None:
     """Delete the saved family from this machine. Fine when it is already gone. A draft of the
-    same name is left alone (it becomes a family that has never been saved)."""
+    same name is left alone (it becomes a family that has never been saved), and so is its
+    configuration folder: a draft of the same name still uses it."""
     shutil.rmtree(config.FAMILIES_DIR / name, ignore_errors=True)
     values.delete("family", name)
     oauth.forget("family", name)
     published.forget(name)
+    if not (config.DRAFTS_DIR / name).is_dir():
+        configuration_store.delete_family(name)

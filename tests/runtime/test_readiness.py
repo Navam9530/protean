@@ -151,7 +151,9 @@ def test_servers_and_hooks_that_work_are_checked_and_the_family_is_saved(
         "schema",
         "agents",
         "keys",
+        "configuration",
         "readiness",
+        "tools",
         "workspace",
         "promote",
     ]

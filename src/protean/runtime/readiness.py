@@ -126,6 +126,7 @@ async def _server(
     server: McpEntry,
     given: values.McpValues,
     hide: Callable[[str], str],
+    listed: dict[tuple[str, str], list],
 ) -> Result:
     from protean.runtime import mcp
 
@@ -165,6 +166,7 @@ async def _server(
         )
         return {**where, "state": "error", "message": message}, issues, warnings
 
+    listed[(agent_id, server.id)] = probed.described
     notes = [add("warning", None, probed.note)] if probed.note else []
     wrong: list[str] = []  # two tools that would end up with one name
     for severity, field, text in mcp.tool_issues(server, probed.tools or []):
@@ -240,8 +242,15 @@ def _duplicate_ports(family: Family) -> dict[tuple[str, str], str]:
     return found
 
 
-async def check(draft: Path, family: Family, name: str) -> AsyncGenerator[Event]:
-    """The events of the stage, ending in an AppError when anything did not pass."""
+async def check(
+    draft: Path,
+    family: Family,
+    name: str,
+    listed: dict[tuple[str, str], list] | None = None,
+) -> AsyncGenerator[Event]:
+    """The events of the stage, ending in an AppError when anything did not pass. `listed` is
+    filled with the tools each server lists, by (agent, server)."""
+    listed = {} if listed is None else listed
     stage = "readiness"
     yield "stage", {"id": stage, "state": "running"}
     servers = [
@@ -292,7 +301,9 @@ async def check(draft: Path, family: Family, name: str) -> AsyncGenerator[Event]
             starting = {**where, "state": "running", "detail": hide(_starting(server))}
             queue.put_nowait(("ready", starting))
             given = secrets.mcps.get(agent_id, {}).get(server.id, values.McpValues())
-            results[index] = await _server(draft, name, agent_id, server, given, hide)
+            results[index] = await _server(
+                draft, name, agent_id, server, given, hide, listed
+            )
             queue.put_nowait(("ready", results[index][0]))
 
     tasks = [

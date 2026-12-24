@@ -1,6 +1,6 @@
 """Save a draft as a family: check it completely, then promote it into families/<name>/.
 
-A stream (stages schema, agents, keys, readiness, workspace, promote, then `done` or
+A stream (stages schema, agents, keys, configuration, readiness, tools, workspace, promote, then `done` or
 `error`). The draft is checked the same way an import is, plus the values, then readiness (its MCP
 servers are started and its hook commands read: see `runtime/readiness.py`), then the workspace.
 Promoting copies exactly what family.json lists, bumps the version if the family changed (or, on a
@@ -13,6 +13,8 @@ import uuid
 from collections.abc import AsyncGenerator
 
 from protean import config
+from protean.configuration import issues as configuration_issues
+from protean.configuration import store as configuration_store
 from protean.core.errors import BUSY, INTERNAL, INVALID_FAMILY, NOT_FOUND, AppError
 from protean.core.sse import Event
 from protean.core.storage import read_json
@@ -23,10 +25,10 @@ from protean.family.folder import (
     family_json,
     replace_folder,
 )
-from protean.family.schemas import read_family
+from protean.family.schemas import read_family, walk_agents
 from protean.family.validation import collect, integrity, workspace
 from protean.family.validation.stream import Checked, validate
-from protean.runtime import oauth, readiness
+from protean.runtime import oauth, readiness, tool_budget
 
 _saving: set[str] = (
     set()
@@ -85,6 +87,7 @@ def _promote(name: str, kind: version.Bump | None) -> dict:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)  # gone already when it was swapped in
     values.promote(name)  # values are settings: they follow every save, changed or not
+    configuration_store.prune(name, {a.id for a in walk_agents(family.agents)})
     oauth.forget(
         "draft", name
     )  # the sign-ins went with them: what is in memory is stale
@@ -129,10 +132,36 @@ async def save(name: str, kind: version.Bump | None) -> AsyncGenerator[Event]:
             )
         yield "stage", {"id": stage, "state": "done"}
 
+        stage = "configuration"
+        yield "stage", {"id": stage, "state": "running"}
+        wrong = configuration_issues.collect(
+            name, read_json(draft / "family.json") or {}
+        )
+        if wrong:
+            n = len(wrong)
+            raise AppError(
+                422,
+                INVALID_FAMILY,
+                f"{n} runtime setting{' needs' if n == 1 else 's need'} attention. Open each "
+                "agent’s General tab and set a connection and model, or set a default model "
+                "in the Models tab.",
+                [i.dump() for i in wrong],
+            )
+        yield "stage", {"id": stage, "state": "done"}
+
         assert checked.family
         # aclosing: if the stream is closed, the check stops the servers it started right now
+        listed: tool_budget.Listed = {}
         async with contextlib.aclosing(
-            readiness.check(draft, checked.family, name)
+            readiness.check(draft, checked.family, name, listed)
+        ) as events:
+            async for event, data in events:
+                if event == "stage" and data["state"] == "running":
+                    stage = data["id"]
+                yield event, data
+
+        async with contextlib.aclosing(
+            tool_budget.check(checked.family, name, listed)
         ) as events:
             async for event, data in events:
                 if event == "stage" and data["state"] == "running":

@@ -134,7 +134,7 @@ async def save_draft_as_family(
 ) -> StreamingResponse:
     """Check the draft completely and turn it into a saved family, streaming the progress.
 
-    Events: stage (schema, agents, keys, readiness, workspace, promote), tree, agent, check,
+    Events: stage (schema, agents, keys, configuration, readiness, tools, workspace, promote), tree, agent, check,
     ready, warning, then one
     `done` ({name, version, bumped, changed}) or one `error`. The draft is deleted on success and
     left as it is on failure. `bump` (patch, minor or major) raises the version: of the saved family

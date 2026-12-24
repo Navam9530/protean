@@ -37,8 +37,7 @@ export const useModels = create<Models>()((set) => ({
     set((s) => ({ connections: [...s.connections, made] }));
   },
   change: async (id, body) => {
-    const changed = await backend.changeKey(id, body);
-    set((s) => ({ connections: s.connections.map((c) => (c.id === id ? changed : c)) }));
+    set({ connections: await backend.changeKey(id, body) });
   },
   remove: async (id) => {
     const told = await backend.deleteConnection(id);

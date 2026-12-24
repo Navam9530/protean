@@ -17,6 +17,7 @@ IMPORTS_DIR = HOME / "imports"  # downloaded repos (short-lived)
 DRAFTS_DIR = HOME / "drafts"  # families being built; never deleted automatically
 FAMILIES_DIR = HOME / "families"
 KEYS_DIR = HOME / "keys"
+CONFIGURATION_DIR = HOME / "configuration"  # this device's runtime settings, by family
 PROFILE_FILE = HOME / "profile.json"
 PUBLISHED_FILE = HOME / "published.json"  # what was last published, by family name
 GITHUB_TOKEN_FILE = KEYS_DIR / "github.json"

@@ -10,14 +10,28 @@ from pathlib import Path
 os.environ["PROTEAN_HOME"] = tempfile.mkdtemp(prefix="protean-test-")
 os.environ["PROTEAN_NO_BROWSER"] = "1"
 
+import httpx2
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
-from helpers import free_port
+from helpers import free_port, small_catalogue
 
 from protean import config
 from protean.app import create_app
-from protean.identity import profile, tokens
+from protean.identity import profile
+from protean.identity import tokens as github_tokens
+from protean.models import catalogue, tokens
+
+
+@pytest.fixture(autouse=True)
+def no_token_counting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A save asks the model's provider how large the tool definitions are: in tests nothing may
+    leave the machine, so the provider cannot be reached and the size is estimated."""
+
+    async def unreachable(*_) -> dict:
+        raise httpx2.ConnectError("no network in tests")
+
+    monkeypatch.setattr(tokens, "_ask", unreachable)
 
 
 @pytest.fixture
@@ -26,7 +40,7 @@ def home(monkeypatch: pytest.MonkeyPatch) -> Path:
     shutil.rmtree(config.HOME, ignore_errors=True)
     monkeypatch.setattr(config, "GITHUB_MIN_POLL_INTERVAL", 0.01)
     profile.reset_cache()  # the in-memory copies belong to the previous test's home
-    tokens.reset_cache()
+    github_tokens.reset_cache()
     return config.HOME
 
 
@@ -52,3 +66,10 @@ def live(home: Path) -> Iterator[str]:
     yield f"http://127.0.0.1:{port}"
     server.should_exit = True
     thread.join(10)
+
+
+@pytest.fixture(autouse=True)
+def fixed_catalogue(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The shipped catalogue.json changes with every release: tests have their own."""
+    made = small_catalogue()
+    monkeypatch.setattr(catalogue, "load", lambda: made)

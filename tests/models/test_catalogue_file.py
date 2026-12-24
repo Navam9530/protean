@@ -11,7 +11,12 @@ from protean.models.catalogue import Catalogue
 from protean.models.schemas import PROVIDERS
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(autouse=True)
+def fixed_catalogue() -> None:
+    """These tests read the shipped file."""
+
+
+@pytest.fixture
 def shipped() -> Catalogue:
     catalogue.load.cache_clear()
     return catalogue.load()
@@ -82,3 +87,11 @@ def test_a_catalogue_with_a_key_it_does_not_know_is_refused() -> None:
     ):
         with pytest.raises(ValidationError):
             Catalogue.model_validate(bad)
+
+
+def test_a_provider_has_at_most_one_preferred_model_and_it_is_not_deprecated(
+    shipped,
+) -> None:
+    for pid, provider in shipped.root.items():
+        chosen = [m for m in provider.models.values() if m.preferred]
+        assert len(chosen) <= 1 and not any(m.deprecated for m in chosen), pid

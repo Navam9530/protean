@@ -53,6 +53,7 @@ def test_a_key_is_added_and_the_answer_does_not_hold_it(client, home) -> None:
         "provider": "anthropic",
         "label": "Work",
         "type": "apiKey",
+        "default": False,
     }
     assert SECRET not in r.text
     assert json.loads(config.MODELS_FILE.read_text())[0]["credential"]["key"] == SECRET
@@ -80,6 +81,7 @@ def test_the_list_is_in_the_order_they_were_made_and_holds_no_key(client) -> Non
         "background": False,
         "ended": False,
         "signedOut": False,
+        "default": False,
     }
     for secret in ("SECRET-ONE", "SECRET-TWO", "at-SECRET", "rt-SECRET"):
         assert secret not in listed.text
@@ -143,18 +145,18 @@ def test_a_key_is_renamed_replaced_and_given_an_address(client) -> None:
     made = add(client, "Work", "openai").json()
     one = f"{URL}/{made['id']}"
     r = client.patch(one, json={"label": "Office"})
-    assert r.status_code == 200 and r.json()["label"] == "Office"
+    assert r.status_code == 200 and r.json()[0]["label"] == "Office"
     assert client.post(f"{one}/key").json() == {"key": SECRET}  # the key stayed
     r = client.patch(
         one, json={"key": "sk-new-SECRET", "baseUrl": "http://localhost:11434/v1"}
     )
     assert (
-        r.json()["baseUrl"] == "http://localhost:11434/v1"
+        r.json()[0]["baseUrl"] == "http://localhost:11434/v1"
         and "sk-new-SECRET" not in r.text
     )
     assert client.post(f"{one}/key").json() == {"key": "sk-new-SECRET"}
     assert (
-        client.patch(one, json={"baseUrl": None}).json().get("baseUrl") is None
+        client.patch(one, json={"baseUrl": None}).json()[0].get("baseUrl") is None
     )  # taken away
     assert "baseUrl" not in json.loads(config.MODELS_FILE.read_text())[0]["credential"]
     assert client.patch(one, json={}).status_code == 200  # nothing to change
@@ -178,10 +180,20 @@ def test_a_change_that_makes_it_wrong_is_refused_and_changes_nothing(client) -> 
 def test_a_sign_in_can_be_renamed_and_nothing_else(client) -> None:
     signed = sign_in()
     one = f"{URL}/{signed.id}"
-    assert client.patch(one, json={"label": "Me"}).json()["label"] == "Me"
+    assert client.patch(one, json={"label": "Me"}).json()[0]["label"] == "Me"
     r = client.patch(one, json={"key": "sk-whatever"})
     assert (r.status_code, r.json()["error"]["code"]) == (422, "invalid_request")
     assert store.get(signed.id).credential.access == "at-SECRET"
+
+
+def test_moving_the_default_answers_with_every_connection(client) -> None:
+    first = add(client, "Work").json()["id"]
+    second = add(client, "Personal").json()["id"]
+    body = {"default": True, "defaultModel": "claude-fable-5-2"}
+    client.patch(f"{URL}/{first}", json=body)
+    got = client.patch(f"{URL}/{second}", json=body).json()
+    assert [(c["id"], c["default"]) for c in got] == [(first, False), (second, True)]
+    assert "defaultModel" not in got[0]
 
 
 def test_a_key_is_deleted_once(client) -> None:
@@ -258,3 +270,29 @@ def test_a_damaged_file_is_said_so_without_what_is_in_it(client, home) -> None:
     r = client.get(URL)
     assert (r.status_code, r.json()["error"]["code"]) == (500, "corrupt_file")
     assert "sk-LEAKED" not in r.text
+
+
+def test_making_one_the_default_takes_the_preferred_model(client) -> None:
+    made = add(client, provider="openai").json()["id"]
+    (got,) = client.patch(f"{URL}/{made}", json={"default": True}).json()
+    assert got["defaultModel"] == "gpt-new" and "modelDeprecated" not in got
+    # said again, it keeps the model chosen since
+    client.patch(f"{URL}/{made}", json={"defaultModel": "gpt-old"})
+    (got,) = client.patch(f"{URL}/{made}", json={"default": True}).json()
+    assert got["defaultModel"] == "gpt-old" and got["modelDeprecated"] is True
+
+
+def test_a_provider_without_a_preferred_model_cannot_be_made_default_alone(
+    client,
+) -> None:
+    made = add(client, provider="google").json()["id"]
+    r = client.patch(f"{URL}/{made}", json={"default": True})
+    assert r.status_code == 422 and "preferred" in r.json()["error"]["message"]
+
+
+def test_the_catalogue_gives_only_the_names_worth_offering(client) -> None:
+    assert client.get(f"{URL}/catalogue").json() == {
+        "anthropic": ["claude-fable-5-2"],
+        "openai": ["gpt-new", "gpt-4o"],
+        "google": ["gemini-x"],
+    }

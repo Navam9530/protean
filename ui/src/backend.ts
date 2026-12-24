@@ -222,6 +222,7 @@ export const signOut = (scope: SignInScope, name: string, agentId: string, mcpId
 
 /** ---- the keys and sign-ins of the model providers (src/protean/models) ---- */
 export type Provider = "anthropic" | "openai" | "google";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 /** What the UI sees of a connection: what it is, never what it holds. */
 export interface Connection {
   id: string; provider: Provider; label: string; type: "apiKey" | "oauth";
@@ -229,15 +230,24 @@ export interface Connection {
   email?: string; expiresAt?: number; background?: boolean; // a sign-in
   ended?: boolean; // a sign-in with no tokens: OpenAI would not renew them, or the person signed out
   signedOut?: boolean; // ...and it was the person: the account is kept, so signing in again makes no new client
+  default: boolean; // the model an agent uses when it has none of its own
+  defaultModel?: string;
+  defaultEffort?: Effort;
+  modelDeprecated?: boolean; // said only when `defaultModel` is deprecated
 }
 export interface NewKey { provider: Provider; label: string; key: string; baseUrl?: string }
 /** What to change: what is left out stays, and `baseUrl: null` takes the address away. A sign-in has only
- * `label` and `background` to change. */
-export interface ChangeKey { label?: string; key?: string; baseUrl?: string | null; background?: boolean }
+ * `label`, `background` and the default-model fields to change. `default: true` makes this the connection
+ * an agent uses when it has none of its own (and clears `default` on whichever connection had it). */
+export interface ChangeKey {
+  label?: string; key?: string; baseUrl?: string | null; background?: boolean;
+  default?: boolean; defaultModel?: string; defaultEffort?: Effort | null;
+}
 
 export const listConnections = () => api<Connection[]>("/models");
 export const addKey = (body: NewKey) => api<Connection>("/models", "POST", body);
-export const changeKey = (id: string, body: ChangeKey) => api<Connection>(`/models/${id}`, "PATCH", body);
+/** Answers with every connection: making one the default changes another one too. */
+export const changeKey = (id: string, body: ChangeKey) => api<Connection[]>(`/models/${id}`, "PATCH", body);
 /** Forget a connection. `{ revoked: false }` when it was a sign-in that OpenAI did not confirm the end of
  * (nothing, null, when there is nothing to tell). */
 export const deleteConnection = (id: string) => api<{ revoked: boolean } | null>(`/models/${id}`, "DELETE");
@@ -247,6 +257,10 @@ export const signOutConnection = (id: string) =>
   api<{ connection: Connection; revoked: boolean }>(`/models/${id}/sign-out`, "POST");
 /** The key itself: the one place it comes out, and only when asked. */
 export const askKey = (id: string) => api<{ key: string }>(`/models/${id}/key`, "POST").then((r) => r.key);
+
+/** ---- the model names to suggest for each provider (src/protean/models/catalogue.py) ---- */
+export type Catalogue = Partial<Record<Provider, string[]>>;
+export const getCatalogue = () => api<Catalogue>("/models/catalogue");
 
 /** ---- signing in with ChatGPT (src/protean/models/chatgpt.py) ---- */
 /** `connectionId`: sign in again the connection that has it, which keeps its id. `background`: the person
@@ -258,3 +272,41 @@ export const chatgptSignIn = (body: ChatgptRequest, onEvent: OnEvent, signal: Ab
   stream<{ connection: Connection }>("/models/openai/chatgpt/sign-in", body, onEvent, signal).then((r) => r.connection);
 /** For when the browser could not reach Protean: the address it ended at. */
 export const pasteChatgpt = (url: string) => api<null>("/models/openai/chatgpt/callback", "POST", { url });
+
+/** ---- this device's runtime settings for an agent (src/protean/configuration) ----
+ * Never in family.json, never published: only this device's own choice for this agent in this family. */
+export type Source = "stored" | "default";
+export interface Resolved<T> { value: T; source: Source }
+/** What was changed for one agent: every field optional (absent = use the default). Sent whole on a PUT:
+ * a field left out goes back to its default. */
+export interface AgentConfig {
+  connectionId?: string; model?: string; contextWindow?: number; effort?: Effort;
+  compactionPct?: number; summarizationPrompt?: string; color?: string;
+  maxActiveInstances?: number; maxBackgroundInstances?: number;
+  bash?: boolean; bashTimeoutSeconds?: number; toolBudgetPct?: number;
+  mcpTimeouts?: Record<string, number>; // MCP server id -> seconds per tool call
+}
+/** `AgentConfig` resolved to real values. `effort` is null for a model that cannot reason (nothing to
+ * choose). `bashLocked`: why `bash` cannot be turned off right now (the agent has skills), or null. */
+export interface Effective {
+  connectionId: Resolved<string | null>; model: Resolved<string | null>; contextWindow: Resolved<number | null>;
+  effort: Resolved<Effort> | null;
+  compactionPct: Resolved<number>; compactionTokens: number | null;
+  summarizationPrompt: Resolved<string>; color: Resolved<string>;
+  maxActiveInstances: Resolved<number>; maxBackgroundInstances: Resolved<number>;
+  bash: Resolved<boolean>; bashLocked: string | null; bashTimeoutSeconds: Resolved<number>;
+  toolBudgetPct: Resolved<number>; toolBudgetTokens: number | null; mcpTimeouts: Record<string, number>;
+  knownModel: boolean; modelDeprecated: boolean;
+}
+export interface Usage { direct: Record<string, number>; viaDefault: Record<string, number> }
+
+/** Said to the person next to every field here: it never leaves this device. */
+export const RUNTIME_INFO = "Never published: this is a setting of your own device, for this agent in this family.";
+
+export const getConfiguration = (family: string) => api<Record<string, Effective>>(`/configuration/families/${family}`);
+export const setAgentConfiguration = (family: string, agentId: string, body: AgentConfig) =>
+  api<Effective>(`/configuration/families/${family}/agents/${agentId}`, "PUT", body);
+/** By family name, then agent id: the colour its planet and its card picture both use. Assigns one, once,
+ * to any agent that has none yet. */
+export const getColors = () => api<Record<string, Record<string, string>>>("/configuration/colors");
+export const getConnectionUsage = (connectionId: string) => api<Usage>(`/configuration/usage/${connectionId}`);

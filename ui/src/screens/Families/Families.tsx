@@ -1,8 +1,9 @@
 import { Download, Import, Pencil, Plus, FileText, Trash2, Upload } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useStore } from "../../state/store";
 import { useMarketplace } from "../../state/marketplace";
 import { ago, bytes } from "../../state/family";
+import { useConfiguration } from "../../state/configuration";
 import NewFamilyDialog from "../../components/NewFamilyDialog";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import TreeThumb from "../../components/TreeThumb";
@@ -21,6 +22,7 @@ export default function Families() {
   const publishedFamily = families.find((f) => f.name === publishing);
   const [error, setError] = useState<string | null>(null);
   const openMarketplace = useMarketplace((m) => m.open);
+  useEffect(() => { void useConfiguration.getState().loadColors(); }, []);
 
   const attempt = (job: Promise<unknown>) => job.then(() => setError(null), (e: Error) => setError(e.message));
   // A draft that edits a saved family is shown on that family's card, not as a second one.
@@ -63,7 +65,7 @@ export default function Families() {
               </button>
             )
           )}
-          <div className="thumb-wrap"><TreeThumb family={c.family} /></div>
+          <div className="thumb-wrap"><TreeThumb family={c.family} name={c.name} /></div>
           <div className="card-body">
             <h3>{c.name}<span className="ver-inline">v{c.familyVersion}</span></h3>
             {c.kind === "family" && editing.has(c.name) && (

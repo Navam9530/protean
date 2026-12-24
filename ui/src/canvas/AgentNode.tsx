@@ -1,9 +1,10 @@
-import { memo } from "react";
+import { memo, type CSSProperties } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { Import, Plus } from "lucide-react";
 import { useStore } from "../state/store";
 import { useMarketplace } from "../state/marketplace";
 import { ofAgent, sentence, worst } from "../state/issues";
+import { guessColor, useConfiguration } from "../state/configuration";
 import type { Agent } from "../types/family";
 
 export type AgentNodeData = { agent: Agent; isRoot: boolean };
@@ -17,8 +18,10 @@ function AgentNode({ data, id }: NodeProps) {
   const problems = useStore((s) => ofAgent(s.issues, id).slice(0, 3).map((i) => sentence(i.message)).join("\n"));
   const { select, addChild } = useStore();
   const openMarketplace = useMarketplace((m) => m.open);
+  const draftName = useStore((s) => s.draft?.name);
+  const color = useConfiguration((s) => (draftName && s.byFamily[draftName]?.[agent.id]?.color.value) || guessColor(agent.id));
   return (
-    <div className={`agent ${selected ? "selected" : ""} ${isRoot ? "is-root" : ""} ${level ? `has-${level}` : ""}`} title={problems || undefined} onClick={() => select(id)}>
+    <div className={`agent ${selected ? "selected" : ""} ${isRoot ? "is-root" : ""} ${level ? `has-${level}` : ""}`} style={{ "--c": color } as CSSProperties} title={problems || undefined} onClick={() => select(id)}>
       {!isRoot && <Handle type="target" position={Position.Left} />}
       <div className="top">
         <span className="name">{agent.name || agent.id}</span>

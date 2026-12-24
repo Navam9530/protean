@@ -250,8 +250,10 @@ export const useStore = create<State>()((set, get) => {
     }),
     refreshIssues: async () => {
       const { draft, materialized } = get();
-      if (!draft || !materialized || !(await get().flush())) return;
-      try { set({ issues: await backend.getIssues(draft.name) }); } catch { /* the next autosave brings them */ }
+      if (!draft || (materialized && !(await get().flush()))) return;
+      try { // a saved family that was not edited has no draft to ask about
+        set({ issues: materialized ? await backend.getIssues(draft.name) : (await backend.getFamily(draft.name)).issues });
+      } catch { /* the next autosave brings them */ }
     },
     addChild: (parentId) => {
       let newId = "";

@@ -39,6 +39,19 @@ def connections() -> list[Connection]:
     return out
 
 
+def _unset_others(items: list[Connection], keep_id: str) -> list[Connection]:
+    """At most one connection is ever `default`: making one the default quietly clears it on every
+    other, so the API never has to reject a second one."""
+    return [
+        c.model_copy(
+            update={"default": False, "default_model": None, "default_effort": None}
+        )
+        if c.id != keep_id and c.default
+        else c
+        for c in items
+    ]
+
+
 def _save(items: list[Connection]) -> None:
     write_json_atomic(
         config.MODELS_FILE,
@@ -82,6 +95,7 @@ def get(connection_id: str) -> Connection:
 def add(connection: Connection) -> Connection:
     items = connections()
     _free(items, connection)
+    items = _unset_others(items, connection.id) if connection.default else items
     _save([*items, connection])
     return connection
 
@@ -91,6 +105,7 @@ def replace(connection: Connection) -> Connection:
     items = connections()
     at = _index(items, connection.id)
     _free([c for c in items if c.id != connection.id], connection)
+    items = _unset_others(items, connection.id) if connection.default else items
     items[at] = connection
     _save(items)
     return connection
@@ -101,3 +116,8 @@ def remove(connection_id: str) -> Connection:
     gone = items.pop(_index(items, connection_id))
     _save(items)
     return gone
+
+
+def default_connection() -> Connection | None:
+    """The connection flagged `default`, if one is set."""
+    return next((c for c in connections() if c.default), None)

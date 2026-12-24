@@ -6,6 +6,8 @@ import shutil
 from pathlib import Path
 
 from protean import config
+from protean.configuration import issues as configuration_issues
+from protean.configuration import store as configuration_store
 from protean.core.errors import ALREADY_EXISTS, CONFLICT, NOT_FOUND, AppError
 from protean.core.storage import read_json, write_json_atomic, write_text_atomic
 from protean.family import prompt_sections, values
@@ -100,8 +102,20 @@ def read(name: str) -> DraftOut:
         prompts=prompts,
         stored=values.stored("draft", name),
         updated_at=_updated_at(folder),
-        issues=collect(folder, family, prompts, "draft", name),
+        issues=_all_issues(folder, family, prompts, name),
     )
+
+
+def _all_issues(
+    folder: Path, family: dict, prompts: dict[str, str], name: str
+) -> list[Issue]:
+    """The family's own issues, plus this device's configuration ones (never a family.json problem,
+    so never part of `collect()`: `protean.configuration` sits above the `family` layer)."""
+    found = [
+        *collect(folder, family, prompts, "draft", name),
+        *configuration_issues.collect(name, family),
+    ]
+    return sorted(found, key=lambda i: i.severity != "error")
 
 
 def issues(name: str) -> list[Issue]:
@@ -110,7 +124,7 @@ def issues(name: str) -> list[Issue]:
     family = read_json(folder / "family.json")
     if family is None:
         raise AppError(404, NOT_FOUND, f"There is no draft named “{name}”.")
-    return collect(folder, family, read_prompts(folder), "draft", name)
+    return _all_issues(folder, family, read_prompts(folder), name)
 
 
 def blocks(name: str, request: PromptSectionsRequest) -> PromptSections:
@@ -210,7 +224,10 @@ def write_files(folder: Path, doc: DraftDoc) -> int:
 
 
 def discard(name: str) -> None:
-    """Delete a draft. Fine when it is already gone. A saved family of the same name is untouched."""
+    """Delete a draft. Fine when it is already gone. A saved family of the same name is untouched,
+    and so is its configuration folder: a saved family of the same name still uses it."""
     shutil.rmtree(_folder(name), ignore_errors=True)
     values.delete("draft", name)
     oauth.forget("draft", name)
+    if not (config.FAMILIES_DIR / name).is_dir():
+        configuration_store.delete_family(name)

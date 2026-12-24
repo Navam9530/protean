@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
+import rehypeRaw from "rehype-raw";
+import rehypeSanitize from "rehype-sanitize";
+import remarkGfm from "remark-gfm";
 import { AlertTriangle, ArrowLeft, Check, ExternalLink, FolderUp, Import, Search, Star, Tag, X } from "lucide-react";
 import { getRepoDetail, importFolder, importRepo, searchRepos, type ImportedFamily, type RepoDetail, type RepoSummary, type SearchResult } from "../marketplaceApi";
 import { createDraft, discardImport } from "../backend";
@@ -245,6 +248,8 @@ export default function MarketplaceDrawer() {
                     : <>Saved as {picked.owner}_{picked.repo}. <b>You can run it</b>, but you can’t publish it, since it isn’t yours. Open it on the canvas, then Save.</>}
               </p>
               {detail.readme && <div className="markdown"><ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  rehypePlugins={[rehypeRaw, rehypeSanitize]} // a stranger's README: its HTML is cleaned as GitHub does
                   urlTransform={(url, key) => (key === "src" && !/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(url)
                     ? `https://raw.githubusercontent.com/${picked.owner}/${picked.repo}/${version || "HEAD"}/${url.replace(/^\.?\//, "")}`
                     : defaultUrlTransform(url))}

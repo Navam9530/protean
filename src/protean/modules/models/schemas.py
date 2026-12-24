@@ -14,9 +14,11 @@ from pydantic import (
 from protean.core.errors import INVALID_REQUEST, AppError
 from protean.core.patterns import CONNECTION_ID_PATTERN
 from protean.core.schemas import CamelModel
+from protean.models import catalogue
 from protean.models.schemas import (
     ApiKey,
     Connection,
+    DefaultEffort,
     OAuth,
     Provider,
     check_base_url,
@@ -67,12 +69,20 @@ class NewKey(_Body):
 
 class Change(_Body):
     """What to change of a connection: what is left out stays. `baseUrl` null takes the address away.
-    A sign-in has only its label and `background` (whether runs in the background may use it) to change."""
+    A sign-in has only its label, `background` and the default-model fields to change.
+
+    `default` true makes this the connection an agent uses when it has none of its own (and clears
+    `default` on whichever connection had it); without a `defaultModel` it gets the
+    catalogue's preferred model of its provider. `default` false,
+    or any other change to a connection that is not the default one, leaves the default alone."""
 
     label: str | None = None
     key: str | None = None
     base_url: str | None = None
     background: bool | None = None
+    default: bool | None = None
+    default_model: str | None = None
+    default_effort: DefaultEffort | None = None
 
     @field_validator("label")
     @classmethod
@@ -88,6 +98,13 @@ class Change(_Body):
     @classmethod
     def _base_url(cls, v: str | None) -> str | None:
         return None if v is None else check_base_url(v)
+
+    @field_validator("default_model")
+    @classmethod
+    def _default_model(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("must not be blank")
+        return v
 
 
 class Public(CamelModel):
@@ -105,10 +122,17 @@ class Public(CamelModel):
         None  # a sign-in with no tokens: OpenAI would not renew them, or the person signed out
     )
     signed_out: bool | None = None  # a sign-in: ...and it was the person
+    default: bool = False  # the model an agent uses when it has none of its own
+    default_model: str | None = None
+    default_effort: DefaultEffort | None = None
+    model_deprecated: bool | None = None  # said only when `default_model` is deprecated
 
 
 def public(c: Connection) -> Public:
     cred = c.credential
+    deprecated = (
+        catalogue.is_deprecated(c.provider, c.default_model or "") or None
+    )  # left out of the answer when not
     if isinstance(cred, ApiKey):
         return Public(
             id=c.id,
@@ -116,6 +140,10 @@ def public(c: Connection) -> Public:
             label=c.label,
             type="apiKey",
             base_url=cred.base_url,
+            default=c.default,
+            default_model=c.default_model,
+            default_effort=c.default_effort,
+            model_deprecated=deprecated,
         )
     assert isinstance(cred, OAuth)
     return Public(
@@ -128,6 +156,10 @@ def public(c: Connection) -> Public:
         background=cred.background,
         ended=cred.ended,
         signed_out=cred.signed_out,
+        default=c.default,
+        default_model=c.default_model,
+        default_effort=c.default_effort,
+        model_deprecated=deprecated,
     )
 
 

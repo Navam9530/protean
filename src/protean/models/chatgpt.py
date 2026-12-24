@@ -178,11 +178,8 @@ async def _finish(
     )
     if existing is not None:
         return store.replace(
-            Connection(
-                id=existing.id,
-                provider="openai",
-                label=label or existing.label,
-                credential=credential,
+            existing.model_copy(  # keeps what is not the sign-in's, such as the default model
+                update={"label": label or existing.label, "credential": credential}
             )
         )
     return store.add(

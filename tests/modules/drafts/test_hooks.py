@@ -210,7 +210,9 @@ def test_save_copies_only_the_folders_hooks_run_in(client, home, draft) -> None:
         "schema",
         "agents",
         "keys",
+        "configuration",
         "readiness",
+        "tools",
         "workspace",
         "promote",
     ]

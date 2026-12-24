@@ -4,10 +4,12 @@ sign-in. The file is a JSON array of connections:
     {"id": "5f0c1e0a7b3d4c9e8a21b6d4f3a90c11", "provider": "anthropic", "label": "Work",
      "credential": {"type": "apiKey", "key": "sk-ant-..."}}
 
-An agent will store the id of the connection it uses, and the model name its author types. Never the
-provider: one provider can have several keys (a work one, a personal one), and each is its own
-connection. The id is made by Protean and never changes; the label is what a person calls it, and is
-unique within a provider.
+An agent's own connection and model name are never kept here: they are this device's runtime settings
+for that agent (see `protean.configuration`), not a property of the key. What *is* here is at most one
+connection marked `default`, with a `defaultModel` (and optionally a `defaultEffort`): the model an
+agent uses when it has none of its own. One provider can have several keys (a work one, a personal
+one), and each is its own connection. The id is made by Protean and never changes; the label is what a
+person calls it, and is unique within a provider.
 
 A credential is a key (`apiKey`, with an optional `baseUrl` that only an OpenAI key has: an
 OpenAI-compatible service such as Groq or Ollama) or a sign-in (`oauth`, only OpenAI's: "Sign in with
@@ -101,16 +103,35 @@ class OAuth(Strict):
 Credential = Annotated[ApiKey | OAuth, Field(discriminator="type")]
 
 
+# Kept in step with configuration.schemas.EFFORTS (models cannot import configuration: it sits
+# below it). A connection's own default model needs no catalogue check: effort only matters once an
+# agent actually inherits this model, and that is configuration's job, not this one's.
+DefaultEffort = Literal["low", "medium", "high", "xhigh", "max"]
+
+
 class Connection(Strict):
     id: str = Field(pattern=CONNECTION_ID_PATTERN)
     provider: Provider
     label: str
     credential: Credential
+    # At most one connection in the file has `default=True` (models/store.py clears any other one
+    # when this is set, so the API never has to reject a second default). It is the model an agent
+    # uses when it has none of its own; `default_model` is then required.
+    default: bool = False
+    default_model: str | None = Field(default=None, alias="defaultModel")
+    default_effort: DefaultEffort | None = Field(default=None, alias="defaultEffort")
 
     @field_validator("label")
     @classmethod
     def _label(cls, v: str) -> str:
         return check_label(v)
+
+    @field_validator("default_model")
+    @classmethod
+    def _default_model(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("must not be blank")
+        return v
 
     @model_validator(mode="after")
     def _rules(self) -> Connection:
@@ -122,4 +143,10 @@ class Connection(Strict):
             and self.provider != "openai"
         ):
             raise ValueError("only an OpenAI key has a base URL")
+        if self.default and not self.default_model:
+            raise ValueError("the default connection needs a default model")
+        if not self.default and (self.default_model or self.default_effort):
+            raise ValueError(
+                "only the default connection has a default model or effort"
+            )
         return self

@@ -69,6 +69,7 @@ def test_connections_are_kept_in_an_owner_only_array(home) -> None:
         "id": saved[0]["id"],
         "provider": "anthropic",
         "label": "Work",
+        "default": False,
         "credential": {"type": "apiKey", "key": "sk-ant-secret-1"},  # nothing empty
     }
     assert saved[1]["credential"]["baseUrl"] == "https://api.groq.com/openai/v1"
@@ -139,6 +140,34 @@ def test_replacing_keeps_the_place_and_may_keep_its_own_label(home) -> None:
         store.replace(clash)
     assert err.value.code == "already_exists"
     assert store.get(second.id).label == "Two"  # nothing changed
+
+
+# ---- the default model ------------------------------------------------------------------------
+def test_making_one_connection_the_default_unsets_it_on_any_other(home) -> None:
+    first = store.add(
+        key_of("One").model_copy(
+            update={"default": True, "default_model": "claude-fable-5-2"}
+        )
+    )
+    second = store.add(key_of("Two"))
+    store.replace(
+        second.model_copy(update={"default": True, "default_model": "gpt-4o"})
+    )
+    now_default = store.default_connection()
+    assert now_default is not None and now_default.id == second.id
+    assert store.get(first.id).default is False
+    assert store.get(first.id).default_model is None
+
+
+def test_the_default_needs_a_default_model() -> None:
+    with pytest.raises(ValidationError):
+        Connection(
+            id=store.new_id(),
+            provider="anthropic",
+            label="One",
+            credential=ApiKey(type="apiKey", key="sk-ant-secret-1"),
+            default=True,
+        )
 
 
 # ---- what a connection may hold ----------------------------------------------------------------

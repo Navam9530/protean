@@ -2,6 +2,7 @@ import { leaveEditor } from "../../state/leave";
 import { AlertTriangle, ArrowLeft, Check, Loader2, Redo2, Undo2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useStore } from "../../state/store";
+import { useConfiguration } from "../../state/configuration";
 import type { Issue } from "../../types/issue";
 import FamilyCanvas from "../../canvas/FamilyCanvas";
 import AgentPanel from "../../panels/AgentPanel";
@@ -29,6 +30,9 @@ export default function FamilyCreation() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [undo, redo]);
+
+  // This device's runtime settings for the draft's agents: never in family.json, loaded apart from it.
+  useEffect(() => { if (draft) void useConfiguration.getState().load(draft.name); }, [draft?.name]);
 
   if (!draft) return null;
 

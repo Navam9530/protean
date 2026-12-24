@@ -76,7 +76,9 @@ def test_the_first_save_promotes_the_draft_and_keeps_its_version(client, home) -
         "schema",
         "agents",
         "keys",
+        "configuration",
         "readiness",
+        "tools",
         "workspace",
         "promote",
     ]

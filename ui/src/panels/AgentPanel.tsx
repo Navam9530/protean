@@ -17,13 +17,16 @@ import ResizeHandle from "../components/ResizeHandle";
 import HooksEditor from "./HooksEditor";
 import McpEditor from "./McpEditor";
 import SkillRow from "./SkillRow";
+import { RuntimeGeneral, RuntimeTools, SummaryPrompt } from "./AgentRuntime";
+import { renameKeepingSettings } from "../state/configuration";
+import AutoTextarea from "../components/AutoTextarea";
 
 type Tab = "general" | "prompt" | "tools" | "skills" | "hooks";
 type ToolsTab = "mcps" | "sub-agents";
 
 /** The tab an issue is shown in. */
 const tabOf = (i: Issue): Tab =>
-  i.kind === "skill" ? "skills" : i.kind === "hook" ? "hooks" : i.kind === "mcp" || i.field === "sub-agents" ? "tools" : i.field === "prompt" ? "prompt" : "general";
+  i.kind === "skill" ? "skills" : i.kind === "hook" ? "hooks" : i.kind === "mcp" || i.field === "sub-agents" || i.field === "toolBudgetPct" ? "tools" : i.field === "prompt" ? "prompt" : "general";
 
 export default function AgentPanel() {
   const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft, refreshIssues } = useStore();
@@ -38,6 +41,7 @@ export default function AgentPanel() {
   // Open on the first tab that has an error (else advice), so a click on a red box lands on the problem.
   const [tab, setTab] = useState<Tab>(() => { const first = mine.find((i) => i.severity === "error") ?? mine[0]; return first ? tabOf(first) : "general"; });
   const [toolsTab, setToolsTab] = useState<ToolsTab>("mcps");
+  const [promptTab, setPromptTab] = useState<"main" | "summary">("main");
   const [idText, setIdText] = useState(agent?.id ?? "");
   const [idErr, setIdErr] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -45,6 +49,7 @@ export default function AgentPanel() {
     if (!focus || focus.agentId !== selectedId) return;
     setTab(tabOf(focus));
     if (focus.kind === "mcp") setToolsTab("mcps");
+    if (focus.field === "prompt") setPromptTab("main");
     if (focus.field === "sub-agents") setToolsTab("sub-agents");
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!agent || !draft) return null;
@@ -130,43 +135,64 @@ export default function AgentPanel() {
                   disabled={idLocked}
                   title={idLocked ? "Remove this agent’s skills and folders to change its id" : undefined}
                   onFocus={() => void adoptStored()}
+                  // the agent is renamed when the field is left (or on Enter), not at every key
                   onChange={(e) => {
                     const v = e.target.value.toLowerCase();
                     setIdText(v);
-                    setIdErr(!renameAgentId(agent.id, v));
+                    setIdErr(!/^[a-z0-9][a-z0-9-]*$/.test(v) || (v !== agent.id && !!findAgent(draft.agents, v)));
                   }}
-                  onBlur={() => { if (idErr) { setIdText(agent.id); setIdErr(false); } }}
+                  onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                  onBlur={() => {
+                    if (idErr) { setIdText(agent.id); setIdErr(false); }
+                    else if (idText !== agent.id) void renameKeepingSettings(draft.name, agent.id, idText, () => renameAgentId(agent.id, idText));
+                  }}
                 />
                 <Issues list={at("id")} />
               </div>
             </div>
             {idErr && <p className="hint" style={{ color: "var(--danger)", marginTop: -8 }}>IDs must be unique, lowercase letters, digits or dashes.</p>}
             <Issues list={at("sub-agents")} />
-            <div className="sect">Purpose</div>
             <div className={`field ${mark(at("description"))}`}>
               <label>Description <Req />
                 <InfoTip text={isRoot ? "This text is shown on the family’s card on the home screen." : "A parent agent reads this to decide when to call this one."} />
               </label>
-              <textarea className={`textarea ${mark(at("description"))}`} style={{ minHeight: 64 }} value={agent.description} placeholder="What does this agent do? Parents read this to decide when to call it."
+              <AutoTextarea className={`textarea desc ${mark(at("description"))}`} value={agent.description} placeholder="What does this agent do? Parents read this to decide when to call it."
                 onChange={(e) => set({ description: e.target.value })} />
               <Issues list={at("description")} />
             </div>
+            <RuntimeGeneral draftName={draft.name} agentId={agent.id} isRoot={isRoot} />
           </>
         )}
 
         {tab === "prompt" && (
-          <div className={`field ${mark(at("prompt"))}`}>
-            <label>System prompt
-              <InfoTip text={`The agent's instructions. It is saved as prompts/${agent.id}.md in the family. Protean also writes the <sub_agents>, <agent_tools> and <skills> blocks here, listing what this agent can call and use, and writes a block again when its sub-agents or skills change. You can edit them; writing a block again replaces your edits to it.`} />
-            </label>
-            <textarea className={`textarea mono ${mark(at("prompt"))}`} style={{ minHeight: 360 }} placeholder="You are…" value={agent.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} />
-            <Issues list={at("prompt")} />
-          </div>
+          <>
+            <div className="seg-center">
+              <div className="seg">
+                <button className={promptTab === "main" ? "on" : ""} onClick={() => setPromptTab("main")}>
+                  Main prompt{worst(at("prompt")) && <span className={`dot ${worst(at("prompt"))}`} />}
+                </button>
+                <button className={promptTab === "summary" ? "on" : ""} onClick={() => setPromptTab("summary")}>Summary prompt</button>
+              </div>
+            </div>
+            {promptTab === "summary" && <SummaryPrompt draftName={draft.name} agentId={agent.id} />}
+            {promptTab === "main" && (
+            <div className={`field ${mark(at("prompt"))}`}>
+              <label>Main prompt
+                <InfoTip text={`The agent's instructions. It is saved as prompts/${agent.id}.md in the family. Protean also writes the <sub_agents>, <agent_tools> and <skills> blocks here, listing what this agent can call and use, and writes a block again when its sub-agents or skills change. You can edit them; writing a block again replaces your edits to it.`} />
+              </label>
+              <AutoTextarea className={`textarea mono prompt ${mark(at("prompt"))}`} placeholder="You are…" value={agent.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} />
+              <Issues list={at("prompt")} />
+            </div>
+            )}
+          </>
         )}
 
         {tab === "tools" && (
           <>
-            <div className="seg" style={{ marginBottom: 14 }}>
+            <RuntimeTools draftName={draft.name} agentId={agent.id} />
+            <div className="sect">Tools &amp; agents</div>
+            <div className="seg-center">
+            <div className="seg">
               <button className={toolsTab === "mcps" ? "on" : ""} onClick={() => setToolsTab("mcps")}>
                 MCPs{agent.mcps.length > 0 && ` (${agent.mcps.length})`}
                 {worst(mine.filter((i) => i.kind === "mcp")) && <span className={`dot ${worst(mine.filter((i) => i.kind === "mcp"))}`} />}
@@ -175,6 +201,7 @@ export default function AgentPanel() {
                 Sub-Agents{agent["sub-agents"].length > 0 && ` (${agent["sub-agents"].length})`}
                 {worst(agent["sub-agents"].flatMap((c) => ofAgent(issues, c.id))) && <span className={`dot ${worst(agent["sub-agents"].flatMap((c) => ofAgent(issues, c.id)))}`} />}
               </button>
+            </div>
             </div>
             {toolsTab === "mcps" && <McpEditor draft={draft.name} agentId={agent.id} value={agent.mcps} issues={mine} onChange={(mcps) => set({ mcps })} />}
             {toolsTab === "sub-agents" && (

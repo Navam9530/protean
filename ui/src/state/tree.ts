@@ -1,6 +1,6 @@
 import type { Agent } from "../types/family";
 
-export const NODE_W = 232;
+export const NODE_W = 280; // the same width as .agent in global.css: the text has at least what it had before (232), the planet is beside it
 export const NODE_H = 76;
 const GAP_X = 130;
 const GAP_Y = 36;

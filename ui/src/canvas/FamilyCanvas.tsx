@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from "react";
-import { Background, ConnectionLineType, BackgroundVariant, Controls, ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type Node } from "@xyflow/react";
+import { ConnectionLineType, Controls, ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type Node } from "@xyflow/react";
 import { useStore } from "../state/store";
 import { walk, NODE_H } from "../state/tree";
 import AgentNode from "./AgentNode";
@@ -54,12 +54,11 @@ function Inner({ children }: { children?: React.ReactNode }) {
         onConnect={(c) => c.source && c.target && reparent(c.target, c.source)}
         edgesReconnectable={false}
         connectionLineType={ConnectionLineType.Bezier}
-        connectionLineStyle={{ stroke: "#8ab4ff", strokeWidth: 2, strokeDasharray: "6 5" }}
+        connectionLineStyle={{ stroke: "var(--accent)", strokeWidth: 2, strokeDasharray: "6 5" }}
         connectionRadius={40}
         onPaneClick={() => select(null)}
         proOptions={{ hideAttribution: true }}
       >
-        <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="#262626" />
         <Controls showInteractive={false} position="bottom-left" />
       </ReactFlow>
       {children}

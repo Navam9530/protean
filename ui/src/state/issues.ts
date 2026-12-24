@@ -8,9 +8,12 @@ export type Level = "error" | "warning";
 export const worst = (issues: Issue[]): Level | null =>
   issues.some((i) => i.severity === "error") ? "error" : issues.length > 0 ? "warning" : null;
 
-/** What is wrong with an agent: itself, the MCP servers it has, its skills and its hooks. */
+/** What is wrong with an agent: itself, the MCP servers it has, its skills, its hooks, and this
+ * device's runtime settings for it. */
 export const ofAgent = (issues: Issue[], agentId: string) =>
-  issues.filter((i) => (i.kind === "agent" || i.kind === "mcp" || i.kind === "skill" || i.kind === "hook") && i.agentId === agentId);
+  issues.filter(
+    (i) => (i.kind === "agent" || i.kind === "mcp" || i.kind === "skill" || i.kind === "hook" || i.kind === "settings") && i.agentId === agentId,
+  );
 
 /** What is wrong with one MCP server, skill or hook. */
 export const ofItem = (issues: Issue[], kind: Issue["kind"], itemId: string) =>
@@ -35,6 +38,7 @@ const FIELD: Record<string, string> = {
   serverEnv: "Server environment variable", clientHeaders: "Client header", disabledTools: "Disabled tools",
   toolAliases: "Tool aliases", env: "Environment variable", action: "Command", cwd: "Folder", event: "Event",
   oauth: "Sign-in", headersHelper: "Headers command",
+  connectionId: "Connection", model: "Model", contextWindow: "Context window", toolBudgetPct: "Tool budget",
 };
 
 /** Where an issue is, in words: "Reviewer › MCP files › Server environment variable FILES_ROOT". */

@@ -25,7 +25,9 @@ MAX_FROM_ERROR = 50  # a family that is wrong everywhere need not list every mis
 class Issue(CamelModel):
     severity: Literal["error", "warning"]
     message: str
-    kind: Literal["family", "agent", "mcp", "skill", "hook"]
+    # "settings": a runtime setting of this device (protean.configuration), never a family.json
+    # problem; the UI points its button at the agent's runtime section, not the canvas.
+    kind: Literal["family", "agent", "mcp", "skill", "hook", "settings"]
     agent_id: str | None = None
     item_id: str | None = None
     field: str | None = None

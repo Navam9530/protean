@@ -14,6 +14,7 @@ from typing import Any
 import httpx2
 
 from protean.core import network
+from protean.models.catalogue import Catalogue
 
 
 def family(**changes) -> dict:
@@ -118,6 +119,58 @@ def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def small_catalogue() -> Catalogue:
+    """A catalogue of a few models, so that no test depends on what the shipped one lists."""
+
+    def model(context: int, **more) -> dict:
+        return {
+            "name": "M",
+            "tools": True,
+            "reasoning": False,
+            "modalities": {"input": ["text"], "output": ["text"]},
+            "limit": {"context": context, "output": 1000},
+            **more,
+        }
+
+    return Catalogue.model_validate(
+        {
+            "anthropic": {
+                "name": "Anthropic",
+                "models": {
+                    "claude-fable-5-2": model(1_000_000, reasoning=True, preferred=True)
+                },
+            },
+            "openai": {
+                "name": "OpenAI",
+                "models": {
+                    "gpt-new": model(400_000, preferred=True),
+                    "gpt-4o": model(128_000),
+                    "gpt-old": model(128_000, deprecated=True),
+                },
+            },
+            "google": {"name": "Google", "models": {"gemini-x": model(1_000_000)}},
+        }
+    )
+
+
+def add_default_model() -> None:
+    """A connection with a default model, so a save is never blocked on
+    `protean.configuration` in tests that are not about it."""
+    from protean.models import store as models_store
+    from protean.models.schemas import ApiKey, Connection
+
+    models_store.add(
+        Connection(
+            id="a" * 32,
+            provider="anthropic",
+            label="Test",
+            credential=ApiKey(type="apiKey", key="sk-test-00000000000000000000000"),
+            default=True,
+            default_model="claude-fable-5-2",
+        )
+    )
 
 
 def alive(pid: int) -> bool:

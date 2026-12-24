@@ -1,7 +1,7 @@
 """The models each provider offers, and what is known about them: catalogue.json, shipped with Protean.
 
-It is built by scripts/update_catalogue.py from models.dev, and then looked over and corrected by
-hand (see the script), so it is only as good as that review. It lists chat models, newest first.
+It is built with scripts/update_catalogue.py, a page where the models of models.dev are reviewed and
+saved, so it is only as good as that review. It lists chat models, newest first.
 A model name that is not in it is not an error: it is a name nothing is known about, so nothing can
 be checked.
 
@@ -13,7 +13,8 @@ be checked.
         "released": "2026-11-09"}}}}
 
 `limit` is in tokens (`input` only where a model has a limit of its own for it), `cost` in US dollars
-per million tokens (the base price: no long-context tiers), `deprecated` is there only when true.
+per million tokens (the base price: no long-context tiers), `deprecated` and `preferred` are there only when true. `preferred` marks the one model
+of a provider that a connection gets when it is made the default.
 """
 
 from functools import cache
@@ -51,6 +52,7 @@ class Model(Strict):
     cost: Cost | None = None
     released: str | None = None
     deprecated: bool = False
+    preferred: bool = False
 
 
 class Provider(Strict):
@@ -80,3 +82,14 @@ def suggestions(provider: str) -> list[tuple[str, Model]]:
     if not found:
         return []
     return [(mid, m) for mid, m in found.models.items() if not m.deprecated]
+
+
+def preferred(provider: str) -> str | None:
+    """The model a connection of this provider gets when it is made the default."""
+    return next((mid for mid, m in suggestions(provider) if m.preferred), None)
+
+
+def is_deprecated(provider: str, model: str) -> bool:
+    """False for a name the catalogue does not list: nothing is known about it."""
+    found = find(provider, model)
+    return found is not None and found.deprecated

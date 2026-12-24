@@ -7,6 +7,9 @@ import { findAgent } from "../state/tree";
 import { slugify } from "../state/family";
 import { unseenMcp, withMcpValues } from "../state/values";
 import { mark, ofField, ofItem, worst } from "../state/issues";
+import { RUNTIME_INFO } from "../backend";
+import { useAgentConfig } from "../state/configuration";
+import { useDraft } from "../state/useDraft";
 import type { McpEntry } from "../types/family";
 import type { Issue } from "../types/issue";
 import FolderButton from "../components/FolderButton";
@@ -88,6 +91,13 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
   const setAliases = (rows: [string, string][]) => onChange({ ...mcp, toolAliases: rows.length ? Object.fromEntries(rows) : undefined });
   const args = mcp.args ?? [];
   const setArgs = (next: string[]) => onChange({ ...mcp, args: next });
+  const { eff, update } = useAgentConfig(draft, agentId);
+  const timeout = useDraft(eff?.mcpTimeouts[mcp.id], (text) => {
+    const mcpTimeouts = { ...eff?.mcpTimeouts };
+    if (text) mcpTimeouts[mcp.id] = Number(text);
+    else delete mcpTimeouts[mcp.id];
+    return update({ mcpTimeouts });
+  });
 
   return (
     <div className={`mcp ${mark(issues)}`} ref={card}>
@@ -221,7 +231,7 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
             <TagInput value={mcp.disabledTools ?? []} onChange={(v) => onChange({ ...mcp, disabledTools: v.length ? v : undefined })} placeholder="delete_file, ..." />
             <Issues list={at("disabledTools")} />
           </div>
-          <div className={`field ${mark(at("toolAliases"))}`} style={{ marginBottom: 0 }}>
+          <div className={`field ${mark(at("toolAliases"))}`}>
             <label>Tool aliases
               <InfoTip text="Rename a tool for the agent: the tool's name on the server on the left, the name the agent sees on the right." />
             </label>
@@ -235,6 +245,14 @@ function McpCard({ draft, agentId, mcp, startOpen, issues, onChange, onRemove }:
             ))}
             <div><button className="btn ghost" onClick={() => setAliases([...aliases, ["", ""]])}><Plus size={13} /> Add alias</button></div>
             <Issues list={at("toolAliases")} />
+          </div>
+
+          <div className="sect">Runtime <span>this device only</span></div>
+          <div className="field" style={{ marginBottom: 0 }}>
+            <label>Tool call timeout (seconds)
+              <InfoTip text={`How long this device waits for one of this server's tools to answer. ${RUNTIME_INFO}`} />
+            </label>
+            <input className={`input${timeout.value ? "" : " stored"}`} type="number" min={1} placeholder="120" {...timeout} />
           </div>
         </div>
       )}
