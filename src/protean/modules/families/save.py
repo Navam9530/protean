@@ -102,9 +102,7 @@ def _promote(name: str, kind: version.Bump | None) -> dict:
     oauth.forget("family", name)
     shutil.rmtree(draft, ignore_errors=True)
     return {
-        "name": name,
         "familyVersion": family.family_version,
-        "bumped": bumped,
         "changed": changed,
         "settingsChanged": settings_changed,
     }

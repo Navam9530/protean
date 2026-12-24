@@ -4,7 +4,6 @@ from pydantic import Field
 
 from protean.core.patterns import Version
 from protean.core.schemas import CamelModel
-from protean.family.schemas import Agent
 
 
 class RepoSummary(CamelModel):
@@ -23,15 +22,18 @@ class SearchOut(CamelModel):
     page: int
 
 
-class Has(CamelModel):
-    family_json: bool
-    license: bool
-    prompts: bool
-    readme: bool
+class Check(CamelModel):
+    """A file a family is expected to have."""
+
+    label: str
+    ok: bool
+    blocking: bool  # without it the repo can't be imported
+    message: str  # what is wrong when it is missing
 
 
 class RepoDetail(CamelModel):
-    has: Has
+    checks: list[Check]
+    mine: bool = False  # the repo belongs to the signed-in GitHub user
     readme: str | None = None
     versions: list[str] = Field(
         default_factory=list
@@ -46,7 +48,3 @@ class ImportOut(CamelModel):
     import_id: str  # folder under imports/ that holds the downloaded files
     owner: str
     repo: str
-    family_version: str
-    agents: Agent
-    prompts: dict[str, str]  # agent id -> contents of prompts/<id>.md
-    warnings: list[str] = Field(default_factory=list)

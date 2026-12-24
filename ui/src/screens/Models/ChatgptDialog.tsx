@@ -1,19 +1,16 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { chatgptSignIn, pasteChatgpt, type Connection, type SignInAddress } from "../../backend";
 import { useModels } from "../../state/models";
 import SignInDialog from "../../components/SignInDialog";
 import BackgroundField from "./BackgroundField";
+import { useEscape } from "../../state/useEscape";
 
 /** What the person says before the browser opens: what to call the sign-in, and whether runs in the
  * background may use the plan. */
 function Form({ onSubmit, onClose }: { onSubmit: (label: string, background: boolean) => void; onClose: () => void }) {
   const [label, setLabel] = useState("");
   const [background, setBackground] = useState(false);
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  useEscape(onClose);
   return (
     <div className="overlay" onClick={onClose}>
       <form className="dialog wide-ish" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); onSubmit(label.trim(), background); }}>

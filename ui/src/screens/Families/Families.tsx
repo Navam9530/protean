@@ -9,16 +9,14 @@ import ConfirmDialog from "../../components/ConfirmDialog";
 import TreeThumb from "../../components/TreeThumb";
 import RevealButton from "../../components/RevealButton";
 import PublishDialog from "../../components/PublishDialog";
-import { ownsRepo, useProfile } from "../../state/profile";
 
-interface Card extends CardFields { kind: "family" | "draft"; publishedFamilyVersion?: string | null; listed?: boolean; unsaved?: boolean }
+interface Card extends CardFields { kind: "family" | "draft"; publishedFamilyVersion?: string | null; listed?: boolean; unsaved?: boolean; canPublish?: boolean }
 
 export default function Families() {
   const { families, drafts, listError, createBlank, openFamily, removeFamily, removeDraft } = useStore();
   const [toDelete, setToDelete] = useState<Card | null>(null);
   const [creating, setCreating] = useState(false);
   const [publishing, setPublishing] = useState<string | null>(null);
-  const profile = useProfile();
   const publishedFamily = families.find((f) => f.name === publishing);
   const [error, setError] = useState<string | null>(null);
   const openMarketplace = useMarketplace((m) => m.open);
@@ -42,7 +40,7 @@ export default function Families() {
               <Download size={14} />
             </a>
           )}
-          {c.kind === "family" && ownsRepo(profile, c.name.split("_")[0]) && (
+          {c.canPublish && (
             c.publishedFamilyVersion === c.familyVersion ? (
               <button className="btn ghost icon pub" disabled={c.unsaved}
                 title={c.unsaved ? "Save or discard your unsaved changes first" : "Up to date on GitHub. Edit the README or license"}

@@ -9,9 +9,15 @@ from datetime import datetime
 from typing import cast
 
 from protean import config
+from protean.core import profile
 from protean.family.validation import integrity
 from protean.github import read
-from protean.modules.marketplace.schemas import Has, RepoDetail, RepoSummary, SearchOut
+from protean.modules.marketplace.schemas import (
+    Check,
+    RepoDetail,
+    RepoSummary,
+    SearchOut,
+)
 
 _cache: dict[tuple, tuple[float, object]] = {}
 
@@ -63,15 +69,48 @@ async def search(query: str, page: int) -> SearchOut:
     return await _cached(("search", text, page), load)
 
 
+# What each expected file means: (key in integrity.expected_files, label, blocking, when missing)
+_EXPECTED = (
+    (
+        "family_json",
+        "family.json",
+        True,
+        "Not a family: family.json was not found.",
+    ),
+    (
+        "license",
+        "LICENSE",
+        False,
+        "No license, so you may not be allowed to reuse it.",
+    ),
+    (
+        "prompts",
+        "prompts/",
+        True,
+        "No prompts folder. Every agent needs a prompt file, so this can’t be imported.",
+    ),
+    ("readme", "README.md", False, "No README."),
+)
+
+
+def _checks(found: dict[str, bool]) -> list[Check]:
+    return [
+        Check(label=label, ok=found[key], blocking=blocking, message=message)
+        for key, label, blocking, message in _EXPECTED
+    ]
+
+
 async def detail(owner: str, repo: str, version: str | None = None) -> RepoDetail:
     """Which expected files the repo has, and its README, at the default branch or the tag."""
 
     async def load() -> RepoDetail:
         found = await read.contents(owner, repo, version)
         return RepoDetail(
-            has=Has(**integrity.expected_files(found.paths)),
+            checks=_checks(integrity.expected_files(found.paths)),
             readme=found.readme[: config.MAX_README_CHARS] if found.readme else None,
             versions=found.tags,
         )
 
-    return await _cached(("detail", owner.lower(), repo.lower(), version), load)
+    found = await _cached(("detail", owner.lower(), repo.lower(), version), load)
+    # not cached: who is signed in can change
+    return found.model_copy(update={"mine": profile.owns(owner)})

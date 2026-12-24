@@ -3,8 +3,9 @@ import { ChevronDown, ChevronRight, Plug, Plus, Trash2, X } from "lucide-react";
 import { askMcpEnv, askMcpHeader, uploadItem } from "../backend";
 import { skippedNote } from "../api";
 import { useStore } from "../state/store";
+import { ID_RULE, useIdField } from "../state/useIdField";
 import { findAgent } from "../state/tree";
-import { slugify } from "../state/family";
+import { folderId, NO_FOLDER_ID } from "../state/family";
 import { mark, ofField, ofItem, worst } from "../state/issues";
 import { RUNTIME_INFO } from "../backend";
 import { useDraft } from "../state/useDraft";
@@ -31,7 +32,6 @@ function McpCard({ draft, agentId, mcp, others, startOpen, issues, onChange, onR
   draft: string; agentId: string; mcp: McpEntry; others: string[]; startOpen: boolean; issues: Issue[]; onChange: (m: McpEntry) => void; onRemove: () => void;
 }) {
   const focus = useStore((s) => s.focus);
-  const scope = useStore((s) => s.materialized) ? "draft" : "family"; // a saved family has no draft folder until it is edited
   const [open, setOpen] = useState(startOpen);
   const [uploaded, setUploaded] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -41,16 +41,14 @@ function McpCard({ draft, agentId, mcp, others, startOpen, issues, onChange, onR
     if (focus?.kind === "mcp" && focus.agentId === agentId && focus.itemId === mcp.id) { setOpen(true); card.current?.scrollIntoView({ block: "nearest" }); }
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const at = (field: string, name?: string) => ofField(issues, field, name);
-  const [idText, setIdText] = useState(mcp.id); // the server is renamed when the field is left
-  const [idErr, setIdErr] = useState(false);
-  useEffect(() => { setIdText(mcp.id); setIdErr(false); }, [mcp.id]);
+  const idField = useIdField(mcp.id, (id) => others.includes(id), (id) => onChange({ ...mcp, id }), { clean: (text) => text.toLowerCase().replace(/[^a-z0-9-]/g, "-") });
   /** Upload the folder first, then name it in the server (autosave writes family.json). The folder's
    * name is the folder's name in the family: choosing the same name replaces it, and servers may share one. */
   async function pick(files: File[]) {
     if (!files.length) return;
-    const cwd = slugify(files[0].webkitRelativePath.split("/")[0]);
+    const cwd = folderId(files);
     setProblem(null);
-    if (!cwd) return setProblem("The folder name must contain letters or digits.");
+    if (!cwd) return setProblem(NO_FOLDER_ID);
     setBusy(true);
     try {
       await useStore.getState().ensureDraft(); // the folder goes into the draft, which is made on the first change
@@ -104,18 +102,8 @@ function McpCard({ draft, agentId, mcp, others, startOpen, issues, onChange, onR
           <div className="sect first">General</div>
           <div className={`field ${mark(at("id"))}`}>
             <label>ID <Req /></label>
-            <input className={`input mono ${idErr ? "error" : mark(at("id"))}`} value={idText}
-              onChange={(e) => {
-                const v = e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-");
-                setIdText(v);
-                setIdErr(!/^[a-z0-9][a-z0-9-]*$/.test(v) || others.includes(v));
-              }}
-              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-              onBlur={() => {
-                if (idErr) { setIdText(mcp.id); setIdErr(false); }
-                else if (idText !== mcp.id) onChange({ ...mcp, id: idText });
-              }} />
-            {idErr && <p className="hint" style={{ color: "var(--danger)" }}>IDs must be unique, lowercase letters, digits or dashes.</p>}
+            <input className={`input mono ${idField.wrong ? "error" : mark(at("id"))}`} {...idField.props} />
+            {idField.wrong && <p className="hint" style={{ color: "var(--danger)" }}>{ID_RULE}</p>}
             <Issues list={at("id")} />
           </div>
           <div className="field">

@@ -4,6 +4,7 @@ import Issues from "../components/Issues";
 import { useStore } from "../state/store";
 import type { Origin } from "../types/family";
 import { mark } from "../state/issues";
+import { useReveal } from "../state/useReveal";
 import type { Issue } from "../types/issue";
 
 /** What a stored value says in its box; the box is narrow, so the same text is the hover too. */
@@ -41,16 +42,13 @@ export default function KeyValueEditor({ names, values, stored = [], origin = {}
   onChange: (names: string[], values: Record<string, string>, stored: string[], origin: Origin) => void;
   namePlaceholder: string; valuePlaceholder: string; issues?: Issue[];
 }) {
-  const [shown, setShown] = useState<Set<number>>(new Set());
-  const [revealed, setRevealed] = useState<Record<string, string>>({}); // stored values on show, by name
-  const [problem, setProblem] = useState<string | null>(null);
+  const { shown, values: revealed, problem, toggle: show, hideAll } = useReveal(); // by row
   /** A value the backend keeps and this editor has not seen. */
   const unseen = (name: string) => stored.includes(name) && !(name in values);
-  const hideAll = () => { setShown(new Set()); setRevealed({}); };
 
   const rename = (i: number, name: string) => {
     const old = names[i];
-    if (old in revealed) hideAll(); // it was shown under the old name
+    if (i in revealed) hideAll(); // it was shown under the old name
     const next = { ...values };
     const held = next[old];
     delete next[old];
@@ -70,37 +68,26 @@ export default function KeyValueEditor({ names, values, stored = [], origin = {}
     onChange(names.filter((_, j) => j !== i), unseen(names[i]) ? { ...rest, [names[i]]: "" } : rest, stored, was);
     hideAll();
   };
-  async function toggle(i: number) {
+  /** A stored value is fetched before it is shown: the backend must have the names and ids as they
+   * are here. */
+  const toggle = (i: number) => {
     const name = names[i];
-    if (shown.has(i)) {
-      setShown((s) => { const n = new Set(s); n.delete(i); return n; });
-      setRevealed(({ [name]: _gone, ...rest }) => rest);
-      return;
-    }
-    if (ask && unseen(name)) { // a stored value is fetched before it is shown
-      try {
-        await useStore.getState().flush(); // the backend must have the names and ids as they are here
-        const got = await ask(name);
-        if (got !== null) setRevealed((r) => ({ ...r, [name]: got }));
-        setProblem(null);
-      } catch (e) { setProblem((e as Error).message); return; }
-    }
-    setShown((s) => new Set(s).add(i));
-  }
+    void show(String(i), ask && unseen(name) ? async () => { await useStore.getState().flush(); return ask(name); } : undefined);
+  };
 
   return (
     <div className="kv">
       {names.map((name, i) => {
-        const value = values[name] ?? revealed[name] ?? "";
+        const value = values[name] ?? revealed[i] ?? "";
         const keeps = unseen(name);
         const missing = Boolean(name) && !(name in values ? value : keeps);
         return (
           <div className="kv-row" key={i}>
             <NameInput name={name} deferred={keeps} taken={(n) => names.includes(n)} placeholder={namePlaceholder} onRename={(n) => rename(i, n)} />
-            <input className={`input mono ${mark(issues.filter((x) => x.name === name)) || (missing ? "todo" : "")}${keeps && !(name in revealed) ? " stored" : ""}`} type={shown.has(i) ? "text" : "password"} autoComplete="off" spellCheck={false}
+            <input className={`input mono ${mark(issues.filter((x) => x.name === name)) || (missing ? "todo" : "")}${keeps && !(i in revealed) ? " stored" : ""}`} type={shown.has(String(i)) ? "text" : "password"} autoComplete="off" spellCheck={false}
               placeholder={keeps ? STORED : valuePlaceholder} title={keeps ? STORED : undefined} value={value} onChange={(e) => onChange(names, { ...values, [name]: e.target.value }, stored, origin)} />
-            <button type="button" className="btn ghost icon" title={shown.has(i) ? "Hide value" : "Show value"} onClick={() => void toggle(i)}>
-              {shown.has(i) ? <EyeOff size={13} /> : <Eye size={13} />}
+            <button type="button" className="btn ghost icon" title={shown.has(String(i)) ? "Hide value" : "Show value"} onClick={() => toggle(i)}>
+              {shown.has(String(i)) ? <EyeOff size={13} /> : <Eye size={13} />}
             </button>
             <button type="button" className="btn ghost icon" title="Remove" onClick={() => remove(i)}><X size={13} /></button>
           </div>

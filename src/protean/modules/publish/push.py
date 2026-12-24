@@ -131,7 +131,6 @@ async def publish(name: str, req: PublishRequest) -> AsyncGenerator[Event]:
             "done",
             {
                 "url": repo["html_url"],
-                "commit": commit,
                 "tag": tag,
                 "familyVersion": family.family_version,
             },

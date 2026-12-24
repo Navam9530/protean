@@ -141,11 +141,18 @@ def test_detail_reports_files_and_readme(client) -> None:
         m.get(README).respond(text="# Hello")
         m.get(TAGS).respond(json=[])
         r = client.get("/api/marketplace/me/code-crew")
-    assert r.json() == {
-        "has": {"familyJson": True, "license": True, "prompts": True, "readme": True},
-        "readme": "# Hello",
-        "versions": [],
+    body = r.json()
+    assert found(body) == {
+        "family.json": True,
+        "LICENSE": True,
+        "prompts/": True,
+        "README.md": True,
     }
+    assert (body["readme"], body["versions"], body["mine"]) == ("# Hello", [], False)
+
+
+def found(body: dict) -> dict[str, bool]:
+    return {c["label"]: c["ok"] for c in body["checks"]}
 
 
 def test_detail_flags_missing_files(client) -> None:
@@ -156,16 +163,12 @@ def test_detail_flags_missing_files(client) -> None:
         m.get(README).respond(404, json={})
         m.get(TAGS).respond(json=[])
         r = client.get("/api/marketplace/me/code-crew")
-    assert r.json() == {
-        "has": {
-            "familyJson": False,
-            "license": False,
-            "prompts": False,
-            "readme": False,
-        },
-        "readme": None,
-        "versions": [],
-    }
+    body = r.json()
+    assert not any(found(body).values()) and body["readme"] is None
+    assert [c["label"] for c in body["checks"] if c["blocking"]] == [
+        "family.json",
+        "prompts/",
+    ]
 
 
 def test_detail_of_unknown_repo_is_404(client) -> None:
@@ -194,7 +197,7 @@ def test_detail_lists_the_tags_and_reads_a_chosen_one(client) -> None:
         old = client.get("/api/marketplace/me/code-crew", params={"version": "v1.0.0"})
     assert listing["versions"] == ["v1.1.0", "release-2024"]
     assert old.json()["readme"] == "old"
-    assert old.json()["has"]["readme"] is True
+    assert found(old.json())["README.md"] is True
     assert (
         old.json()["versions"] == []
     )  # the list is fetched once, with the default branch

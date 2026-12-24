@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "build": "tsc -p . && vite build"
   },
   "dependencies": {
     "@xyflow/react": "^12.12.1",

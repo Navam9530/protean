@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Check, Copy } from "lucide-react";
 import { useProfile } from "../state/profile";
+import { useEscape } from "../state/useEscape";
 
 const GithubMark = () => (
   <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
@@ -9,7 +10,6 @@ const GithubMark = () => (
 );
 
 const BENEFITS = [
-  "See your GitHub username and profile picture in Protean",
   "Search the agent marketplace with higher GitHub rate limits",
   "Publish a family as a new GitHub repository, starting at v0.1.0",
   "Update the files and version of repositories you’ve published",
@@ -18,12 +18,7 @@ const BENEFITS = [
 export default function Onboarding() {
   const { startLogin, continueWithHostname, closeAuth, backToChoice, source, login } = useProfile();
   const reopened = source !== null; // shown again from the profile button after skipping
-  useEffect(() => {
-    if (!reopened) return;
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") closeAuth(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [reopened, closeAuth]);
+  useEscape(closeAuth, reopened);
 
   const [, tick] = useState(0); // the code's countdown: the backend tells us when it ends once, we count down to it
   useEffect(() => {

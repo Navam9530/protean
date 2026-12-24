@@ -1,13 +1,14 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Eye, EyeOff } from "lucide-react";
-import type { ChangeKey, Connection, Provider } from "../../backend";
-import { PROVIDERS, useModels } from "../../state/models";
+import type { ChangeKey, Connection, ProviderInfo } from "../../backend";
+import { useModels } from "../../state/models";
 import Req from "../../components/Req";
 import BackgroundField from "./BackgroundField";
+import { useEscape } from "../../state/useEscape";
 
 /** Add a key of `provider`, or change one: its label, its key (left empty it stays) and, for OpenAI, the
  * address of an OpenAI-compatible service. A sign-in has only its label and background runs to change. */
-export default function KeyDialog({ provider, editing, onClose }: { provider: Provider; editing?: Connection; onClose: () => void }) {
+export default function KeyDialog({ provider, editing, onClose }: { provider: ProviderInfo; editing?: Connection; onClose: () => void }) {
   const add = useModels((m) => m.add);
   const change = useModels((m) => m.change);
   const [label, setLabel] = useState(editing?.label ?? "");
@@ -17,15 +18,11 @@ export default function KeyDialog({ provider, editing, onClose }: { provider: Pr
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const name = PROVIDERS.find((p) => p.id === provider)?.name ?? provider;
+  const { id, name } = provider;
   const signedIn = editing?.type === "oauth";
   const ok = label.trim() !== "" && (editing ? true : key.trim() !== "") && !busy;
 
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose]);
+  useEscape(onClose);
 
   async function submit() {
     setBusy(true); setFailure(null);
@@ -35,10 +32,10 @@ export default function KeyDialog({ provider, editing, onClose }: { provider: Pr
         if (label.trim() !== editing.label) body.label = label.trim();
         if (signedIn && background !== (editing.background ?? false)) body.background = background;
         if (!signedIn && key.trim()) body.key = key.trim();
-        if (!signedIn && provider === "openai" && baseUrl.trim() !== (editing.baseUrl ?? "")) body.baseUrl = baseUrl.trim() || null;
+        if (!signedIn && provider.baseUrl && baseUrl.trim() !== (editing.baseUrl ?? "")) body.baseUrl = baseUrl.trim() || null;
         if (Object.keys(body).length) await change(editing.id, body);
       } else {
-        await add({ provider, label: label.trim(), key: key.trim(), ...(provider === "openai" && baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}) });
+        await add({ provider: id, label: label.trim(), key: key.trim(), ...(provider.baseUrl && baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}) });
       }
       onClose();
     } catch (e) { setFailure((e as Error).message); setBusy(false); }
@@ -67,7 +64,7 @@ export default function KeyDialog({ provider, editing, onClose }: { provider: Pr
             </div>
           </div>
         )}
-        {!signedIn && provider === "openai" && (
+        {!signedIn && provider.baseUrl && (
           <div className="field">
             <label>Base URL</label>
             <input className="input mono" value={baseUrl} placeholder="https://api.openai.com/v1" onChange={(e) => setBaseUrl(e.target.value)} />

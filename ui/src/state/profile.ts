@@ -1,14 +1,14 @@
 import { create } from "zustand";
 import { api, ApiError, stream } from "../api";
 
-export interface ProfileData {
+interface ProfileData {
   source: "hostname" | "github" | null; // null until the first-run choice is made
   owner: string; // id prefix + display name
   avatarUrl: string | null;
 }
 
 /** A sign-in with GitHub that has not ended: waiting (for the code, then for the approval), or how it ended. */
-export interface LoginStatus {
+interface LoginStatus {
   state: "pending" | "denied" | "expired" | "error";
   userCode?: string; // once GitHub has given one
   verificationUri?: string;
@@ -97,7 +97,3 @@ export const useProfile = create<Profile>()((set, get) => {
     },
   };
 });
-
-/** True when the signed-in GitHub user is the owner of the repo (GitHub logins are case-insensitive). */
-export const ownsRepo = (p: Pick<ProfileData, "source" | "owner">, repoOwner: string) =>
-  p.source === "github" && p.owner.toLowerCase() === repoOwner.toLowerCase();

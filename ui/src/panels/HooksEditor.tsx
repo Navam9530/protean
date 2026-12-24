@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Plus, X, Zap } from "lucide-react";
 import { useStore } from "../state/store";
+import { ID_RULE, useIdField } from "../state/useIdField";
 import { findAgent } from "../state/tree";
 import { askHookValue, uploadItem } from "../backend";
 import { skippedNote } from "../api";
-import { slugify } from "../state/family";
+import { folderId, NO_FOLDER_ID } from "../state/family";
 import { mark, ofField, ofItem, worst } from "../state/issues";
 import FolderButton from "../components/FolderButton";
 import InfoTip from "../components/InfoTip";
@@ -15,7 +16,6 @@ import type { Hook } from "../types/family";
 import type { Issue } from "../types/issue";
 import KeyValueEditor from "./KeyValueEditor";
 
-const ID = /^[a-z0-9][a-z0-9-]*$/;
 const FIELDS = ["id", "event", "action", "cwd", "env"]; // an issue about anything else is about the hook as a whole
 
 /** One hook. `issues` are the backend's complaints about it: it opens (and turns red) when one stops a
@@ -27,21 +27,13 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
   const focus = useStore((s) => s.focus);
   const events = useStore((s) => s.editor)!.hookEvents; // in the order a run goes through them
   const [open, setOpen] = useState(startOpen);
-  const [idText, setIdText] = useState(hook.id); // what is typed; only a valid, unused id reaches the draft
-  const [idErr, setIdErr] = useState(false);
+  const idField = useIdField(hook.id, (id) => others.includes(id), (id) => onChange({ ...hook, id }), { live: true });
   const row = useRef<HTMLDivElement>(null);
-  useEffect(() => { setIdText(hook.id); setIdErr(false); }, [hook.id]); // another hook took this row's place
   useEffect(() => { // a click on an issue in the save dialog
     if (focus?.kind === "hook" && focus.agentId === agentId && focus.itemId === hook.id) { setOpen(true); row.current?.scrollIntoView({ block: "nearest" }); }
   }, [focus?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const at = (field: string, name?: string) => ofField(issues, field, name);
   const count = hook.env?.length ?? 0;
-  const setId = (v: string) => {
-    setIdText(v);
-    const ok = ID.test(v) && !others.includes(v);
-    setIdErr(!ok);
-    if (ok) onChange({ ...hook, id: v });
-  };
   return (
     <div className={`mcp ${mark(issues)}`} ref={row}>
       <div className="mcp-head" onClick={() => setOpen(!open)}>
@@ -58,13 +50,11 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
           <Issues list={issues.filter((i) => !i.field || !FIELDS.includes(i.field))} />
           <div className="sect first">Trigger</div>
           <div className="row">
-            <div className={`field ${idErr ? "error" : mark(at("id"))}`}>
+            <div className={`field ${idField.wrong ? "error" : mark(at("id"))}`}>
               <label>ID <Req />
                 <InfoTip text="A short name for this hook: lowercase letters, digits and dashes, unique among this agent's hooks." />
               </label>
-              <input className={`input mono ${idErr ? "error" : mark(at("id"))}`} value={idText}
-                onChange={(e) => setId(e.target.value.toLowerCase())}
-                onBlur={() => { if (idErr) { setIdText(hook.id); setIdErr(false); } }} />
+              <input className={`input mono ${idField.wrong ? "error" : mark(at("id"))}`} {...idField.props} />
               <Issues list={at("id")} />
             </div>
             <div className={`field ${mark(at("event"))}`}>
@@ -77,7 +67,7 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
               <Issues list={at("event")} />
             </div>
           </div>
-          {idErr && <p className="hint" style={{ color: "var(--danger)", marginTop: -8 }}>IDs must be unique, lowercase letters, digits or dashes.</p>}
+          {idField.wrong && <p className="hint" style={{ color: "var(--danger)", marginTop: -8 }}>{ID_RULE}</p>}
           <div className="sect">Action</div>
           <div className={`field ${mark(at("action"))}`}>
             <label>Command <Req />
@@ -127,9 +117,9 @@ export default function HooksEditor({ draft, agentId, value, issues, onChange }:
    * name is the folder's name in the family: choosing the same name replaces it. */
   async function pick(files: File[], at: number) {
     if (!files.length) return;
-    const cwd = slugify(files[0].webkitRelativePath.split("/")[0]);
+    const cwd = folderId(files);
     setError(null); setNote(null);
-    if (!cwd) return setError("The folder name must contain letters or digits.");
+    if (!cwd) return setError(NO_FOLDER_ID);
     setBusy(at);
     try {
       await useStore.getState().ensureDraft(); // the folder goes into the draft, which is made on the first change

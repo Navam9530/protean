@@ -88,6 +88,11 @@ def is_github() -> bool:
     return _load().get("source") == "github"
 
 
+def owns(owner: str) -> bool:
+    """Whether a repo of `owner` is the signed-in GitHub user's (logins are case-insensitive)."""
+    return is_github() and get().owner.lower() == owner.lower()
+
+
 def skip_github() -> Profile:
     """First-run choice: use the OS hostname as the owner."""
     if is_github():

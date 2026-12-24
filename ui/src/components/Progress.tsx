@@ -5,10 +5,10 @@ import type { Agent } from "../types/family";
 import type { Issue } from "../types/issue";
 import { findAgent } from "../state/tree";
 
-export interface Stage { id: string; state: "running" | "done" | "warning" | "error"; note?: string }
+interface Stage { id: string; state: "running" | "done" | "warning" | "error"; note?: string }
 export type AgentState = "running" | "ok" | "warning" | "error";
 /** One MCP server or hook command while it is started or read: `detail` is what is being started, then what was seen. */
-export interface Ready { kind: "mcp" | "hook"; agentId: string; id: string; state: AgentState; message?: string; detail?: string }
+interface Ready { kind: "mcp" | "hook"; agentId: string; id: string; state: AgentState; message?: string; detail?: string }
 export interface Run {
   stages: Stage[]; warnings: { stage?: string; text: string }[]; // stage: the step that raised it
   error: string | null; running: boolean;

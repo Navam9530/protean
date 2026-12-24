@@ -75,6 +75,10 @@ def upload_skill(client, agent_id: str, skill: str, text: str) -> None:
         {"id": skill}
     )  # as the UI does
     assert client.put(URL, json=doc).status_code == 200
+    # the person takes the block autosave wrote out again: these tests are about other things
+    doc["prompts"].pop(agent_id, None)
+    doc["prompts"][agent_id] = ""
+    assert client.put(URL, json=doc).status_code == 200
 
 
 def test_a_new_agent_joins_under_the_parent_with_its_prompt(client, home) -> None:
@@ -147,7 +151,10 @@ def test_each_way_of_settling_a_field(client, home, choice, expected) -> None:
     assert agent(
         body["family"]["agents"], "reviewer"
     )  # the import's reviewer came along
-    assert body["prompts"]["lead"] == "You lead." and body["prompts"]["reviewer"]
+    # it now has a sub-agent, so the blocks that say so are under the text
+    assert body["prompts"]["lead"].startswith("You lead.\n\n<sub_agents>")
+    assert "<agent_tools>" in body["prompts"]["lead"] and body["prompts"]["reviewer"]
+    assert body["rewritten"] == ["lead"]
 
 
 def test_a_skill_with_the_same_id_and_different_files_clashes(client, home) -> None:
@@ -311,7 +318,9 @@ def test_unpaired_agents_are_renamed_only_the_ids_the_draft_already_uses(
         second["description"] == "Splits the review."
     )  # the draft's lead is untouched
     assert root["description"].startswith("Coordinates")
-    assert body["prompts"]["lead-2"] == "You lead." and "lead" not in body["prompts"]
+    assert body["prompts"]["lead-2"].startswith("You lead.")
+    assert "- reviewer" in body["prompts"]["lead-2"]
+    assert "- lead" in body["prompts"]["lead"]  # it has a new sub-agent
     assert (home / "drafts" / DRAFT / "skills/lead-2/lint/SKILL.md").is_file()
     assert not (home / "imports" / import_id).exists()
 
@@ -385,7 +394,9 @@ def test_agents_with_different_ids_can_be_merged(client, home) -> None:
     root = body["family"]["agents"]
     assert root["id"] == "lead" and root["description"] == "Both."
     assert [a["id"] for a in root["sub-agents"]] == ["sub"]  # the children came along
-    assert "helper" not in body["prompts"] and body["prompts"]["lead"] == "You help."
+    assert "helper" not in body["prompts"] and body["prompts"]["lead"].startswith(
+        "You help."
+    )
     assert root["skills"] == [{"id": "lint"}]  # copied under the draft agent's id
     assert (home / "drafts" / DRAFT / "skills/lead/lint/SKILL.md").is_file()
 

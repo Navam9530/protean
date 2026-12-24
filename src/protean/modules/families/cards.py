@@ -41,6 +41,7 @@ class FamilyCard(CardFields):
         None  # the familyVersion last pushed to GitHub
     )
     listed: bool = False  # the published repo carries the marketplace topic
+    can_publish: bool = False  # it is named after the signed-in GitHub user
     unsaved: bool = False
 
 

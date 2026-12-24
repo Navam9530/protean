@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { slugify } from "../state/family";
 import { useProfile } from "../state/profile";
 import Req from "./Req";
+import { useEscape } from "../state/useEscape";
 
 export default function NewFamilyDialog({ existing, onCreate, onCancel }: {
   existing: string[]; onCreate: (repo: string) => Promise<void>; onCancel: () => void;
@@ -16,11 +17,7 @@ export default function NewFamilyDialog({ existing, onCreate, onCancel }: {
   const error = taken ? `A family or draft with the id “${id}” already exists.` : failure;
   const ok = !!slug && !taken && !busy;
 
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onCancel(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onCancel]);
+  useEscape(onCancel);
 
   async function submit() {
     setBusy(true); setFailure(null);

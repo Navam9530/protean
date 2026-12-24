@@ -2,7 +2,7 @@ import type { Family } from "../types/family";
 import type { Issue } from "../types/issue";
 import { findAgent } from "./tree";
 
-export type Level = "error" | "warning";
+type Level = "error" | "warning";
 
 /** The worst level among the issues: an error, else a warning, else none. */
 export const worst = (issues: Issue[]): Level | null =>

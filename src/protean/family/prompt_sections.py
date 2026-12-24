@@ -2,11 +2,8 @@
 with them, and the skills it can use.
 
 What they list does not change while a family runs, so they are plain text in the prompt
-(prompts/<agent-id>.md). The UI writes them when a sub-agent or a skill is added or removed, and
-the person may edit them; a block is written again when what it lists changes. The sub-agents
-block is built by the UI from what it already has. This module builds the other two, which need the
-backend: the tools block (the same for every parent) and the skills block (its text comes from each
-skill's SKILL.md).
+(prompts/<agent-id>.md). Autosave and merge write them (`refresh`) when what they list changes;
+the person may edit them.
 
 Each block sits in its own tag, intro line included, so it can be found again:
 
@@ -15,11 +12,13 @@ Each block sits in its own tag, intro line included, so it can be found again:
     <skills>       the Agent Skills layout (agentskills.io), which Pi uses as well
 
 A skill's `<location>` is relative to the family folder, where the commands an agent runs will
-start. The tag names are in the UI as well (ui/src/state/promptSections.ts).
+start.
 """
 
 import re
+from collections.abc import Collection, Iterator
 from pathlib import Path
+from typing import Any
 from xml.sax.saxutils import escape
 
 import yaml
@@ -68,6 +67,114 @@ def without_blocks(prompt: str) -> str:
 def tools_block() -> str:
     lines = "\n".join(f"- {name}: {what}" for name, what in TOOLS)
     return f"<{AGENT_TOOLS}>\nUse these tools to work with them:\n{lines}\n</{AGENT_TOOLS}>"
+
+
+def sub_agents_block(agent: dict[str, Any]) -> str:
+    """One line per sub-agent, by its name (a parent calls them by name); "" when there are none."""
+    lines = []
+    for child in agent.get("sub-agents") or []:
+        name = _text(child.get("name")) or child.get("id")
+        what = _text(child.get("description"))
+        lines.append(f"- {name}: {what}" if what else f"- {name}")
+    if not lines:
+        return ""
+    body = "\n".join(lines)
+    return f"<{SUB_AGENTS}>\nYou can delegate work to these sub-agents:\n{body}\n</{SUB_AGENTS}>"
+
+
+def _find(prompt: str, tag: str) -> re.Match[str] | None:
+    return re.search(f"<{tag}>.*?</{tag}>", prompt, re.DOTALL)
+
+
+def _block(prompt: str, tag: str) -> str | None:
+    found = _find(prompt, tag)
+    return found.group() if found else None
+
+
+def set_block(prompt: str, tag: str, block: str) -> str:
+    """The prompt with `block` in place of the one that is there, at the end when there is none yet,
+    or (an empty `block`) with it taken out. The rest of the text stays as it is."""
+    found = _find(prompt, tag)
+    if not found:
+        if not block:
+            return prompt
+        text = prompt.rstrip()
+        return f"{text}\n\n{block}" if text else block
+    before, after = prompt[: found.start()], prompt[found.end() :]
+    if block:
+        return before + block + after
+    head, tail = before.rstrip(), re.sub(r"\A(?:[ \t]*\r?\n)+", "", after)
+    return f"{head}\n\n{tail}" if head and tail else head or tail
+
+
+def _agents(family: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    stack = [family.get("agents")]
+    while stack:
+        agent = stack.pop()
+        if isinstance(agent, dict):
+            yield agent
+            stack += reversed(agent.get("sub-agents") or [])
+
+
+def _skill_ids(agent: dict[str, Any]) -> list[str]:
+    return [skill["id"] for skill in agent.get("skills") or []]
+
+
+def refresh(
+    folder: Path,
+    before: dict[str, Any],
+    family: dict[str, Any],
+    prompts: dict[str, str],
+    saved: dict[str, str] | None = None,
+    rebuild: Collection[str] = (),
+) -> dict[str, str]:
+    """The prompts whose blocks are out of date, rewritten, by agent id; parents come first.
+
+    A block is written when what it lists is not what it listed in `before`. With `saved` (the
+    prompts on disk) a block is left alone when the one sent differs from the one there: the
+    person changed it, or undid a change. An agent that is new (merged in, or given another id)
+    keeps the blocks it has. `rebuild` names agents whose blocks are written whatever they hold.
+    Ids must have been checked: skill folders are read by them."""
+    was = {agent.get("id"): agent for agent in _agents(before)}
+    changed: dict[str, str] = {}
+    for agent in _agents(family):
+        agent_id = agent["id"]
+        sent = prompts.get(agent_id, "")
+        old, forced = was.get(agent_id), agent_id in rebuild
+        subs = agent.get("sub-agents") or []
+
+        def kept(tag: str, sent: str = sent, agent_id: str = agent_id) -> bool:
+            return saved is not None and _block(sent, tag) != _block(
+                saved.get(agent_id, ""), tag
+            )
+
+        if old is None:
+            sub = bool(subs) and not (
+                _find(sent, SUB_AGENTS) and _find(sent, AGENT_TOOLS)
+            )
+            skills = bool(_skill_ids(agent)) and not _find(sent, SKILLS)
+        else:
+            sub = sub_agents_block(agent) != sub_agents_block(old) and not kept(
+                SUB_AGENTS
+            )
+            skills = _skill_ids(agent) != _skill_ids(old) and not kept(SKILLS)
+
+        text = sent
+        if sub or forced:
+            text = set_block(text, SUB_AGENTS, sub_agents_block(agent))
+            # The tools block appears with the first sub-agent and goes with the last; in between
+            # it is the person's.
+            if not subs:
+                text = set_block(text, AGENT_TOOLS, "")
+            elif not _find(text, AGENT_TOOLS):
+                text = set_block(text, AGENT_TOOLS, tools_block())
+        if skills or forced:
+            text = set_block(
+                text, SKILLS, skills_block(folder, agent_id, _skill_ids(agent))
+            )
+        if text != sent:
+            changed[agent_id] = text
+    return changed
 
 
 def skills_block(folder: Path, agent_id: str, skill_ids: list[str]) -> str:

@@ -2,10 +2,11 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ExternalLink, Loader2 } from "lucide-react";
 import { ApiError, type OnEvent } from "../api";
 import { pasteSignIn, signIn, type SignedIn, type SignInAddress, type SignInStep } from "../backend";
+import { useEscape } from "../state/useEscape";
 
 /** Whether a browser may be sent to the address: https, or plain http on this machine. The backend
  * checks the same; an address that is anything else (javascript:, data:, file:) is never opened. */
-export function safeAddress(url: string): boolean {
+function safeAddress(url: string): boolean {
   try {
     const u = new URL(url);
     return u.protocol === "https:" || (u.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname));
@@ -56,11 +57,7 @@ export default function SignInDialog<S extends SignInAddress, T>({ title, contac
     return () => control.abort(); // closing the dialog ends the sign-in on the backend
   }, [again]);
 
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(done !== null); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose, done]);
+  useEscape(() => onClose(done !== null));
 
   async function send() {
     setPasteProblem(null);

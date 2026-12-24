@@ -3,6 +3,7 @@ import { ChevronDown, Eye, EyeOff } from "lucide-react";
 import { askMcpClientSecret, signOut } from "../backend";
 import { useStore } from "../state/store";
 import { mark, ofField } from "../state/issues";
+import { useReveal } from "../state/useReveal";
 import { STORED } from "./KeyValueEditor";
 import type { McpEntry } from "../types/family";
 import type { Issue } from "../types/issue";
@@ -13,7 +14,7 @@ import { McpSignInDialog } from "../components/SignInDialog";
 const WORDS = { "signed-out": "Not signed in", "signed-in": "Signed in", expired: "The sign-in ended" } as const;
 
 /** Whether the entry sends its own Authorization header: such a server does not sign in. */
-export const sendsOwnAuthorization = (mcp: McpEntry) => (mcp.clientHeaders ?? []).some((n) => n.toLowerCase() === "authorization");
+const sendsOwnAuthorization = (mcp: McpEntry) => (mcp.clientHeaders ?? []).some((n) => n.toLowerCase() === "authorization");
 
 /** The sign-in of an http MCP server (OAuth): where it stands, Sign in and Sign out. What a sign-in
  * leaves is kept in the keys folder and never comes here: only its state does. */
@@ -69,23 +70,12 @@ export default function SignIn({ draft, agentId, mcp, issues }: { draft: string;
  * when one is set. A server that sends its own Authorization header has none. */
 export function SignInSettings({ draft, agentId, mcp, onChange }: { draft: string; agentId: string; mcp: McpEntry; onChange: (m: McpEntry) => void }) {
   const oauth = mcp.oauth ?? {};
-  const [shown, setShown] = useState(false);
-  const [revealed, setRevealed] = useState<string | null>(null); // the stored secret, while shown
-  const [problem, setProblem] = useState<string | null>(null);
+  const reveal = useReveal();
+  const shown = reveal.shown.has("secret"), revealed = reveal.values.secret ?? null;
   /** The secret is stored, and this editor has not seen it. */
   const keeps = Boolean(mcp.oauthClientSecretStored) && mcp.oauthClientSecretValue === undefined;
-  async function toggle() {
-    if (shown) { setShown(false); setRevealed(null); return; }
-    if (keeps) { // a stored value is fetched before it is shown; looking is not an edit
-      try {
-        await useStore.getState().flush(); // the backend must have the ids as they are here
-        setRevealed(await askMcpClientSecret(draft, agentId, mcp.id));
-        setProblem(null);
-      }
-      catch (e) { setProblem((e as Error).message); return; }
-    }
-    setShown(true);
-  }
+  // a stored value is fetched before it is shown: the backend must have the ids as they are here
+  const toggle = () => void reveal.toggle("secret", keeps ? async () => { await useStore.getState().flush(); return askMcpClientSecret(draft, agentId, mcp.id); } : undefined);
   const set = (next: NonNullable<McpEntry["oauth"]>) => onChange({ ...mcp, oauth: next });
   const anySet = Boolean(oauth.clientId || oauth.callbackPort || oauth.scopes || oauth.authServerMetadataUrl);
   const [open, setOpen] = useState(anySet);
@@ -109,11 +99,11 @@ export function SignInSettings({ draft, agentId, mcp, onChange }: { draft: strin
             <input className={`input mono${keeps && revealed === null ? " stored" : ""}`} type={shown ? "text" : "password"} autoComplete="off" spellCheck={false}
               placeholder={keeps ? STORED : "Leave empty if the app has none"} title={keeps ? STORED : undefined} value={mcp.oauthClientSecretValue ?? revealed ?? ""}
               onChange={(e) => onChange({ ...mcp, oauthClientSecretValue: e.target.value })} />
-            <button type="button" className="btn ghost icon" style={{ width: 26, height: 26 }} title={shown ? "Hide value" : "Show value"} onClick={() => void toggle()}>
+            <button type="button" className="btn ghost icon" style={{ width: 26, height: 26 }} title={shown ? "Hide value" : "Show value"} onClick={toggle}>
               {shown ? <EyeOff size={13} /> : <Eye size={13} />}
             </button>
           </div>
-          {problem && <p className="issue error">{problem}</p>}
+          {reveal.problem && <p className="issue error">{reveal.problem}</p>}
         </div>
       )}
 

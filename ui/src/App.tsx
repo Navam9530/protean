@@ -10,7 +10,6 @@ import MarketplaceDrawer from "./components/MarketplaceDrawer";
 import Toast from "./components/Toast";
 import { useMarketplace } from "./state/marketplace";
 import { useView } from "./state/view";
-import { startPromptSync } from "./state/promptSync";
 
 export default function App() {
   const editing = useStore((s) => s.draft !== null);
@@ -19,8 +18,9 @@ export default function App() {
   const closeMarketplace = useMarketplace((m) => m.close);
   const { loaded, loadError, load, source, authOpen } = useProfile();
   const refresh = useStore((s) => s.refresh);
-  useEffect(() => { void load(); void refresh(); }, [load, refresh]);
-  useEffect(() => startPromptSync(), []); // the blocks in the prompts follow the sub-agents and skills
+  useEffect(() => { void load(); }, [load]);
+  // once the profile is known, and again when who is signed in changes: what may be published depends on it
+  useEffect(() => { if (loaded) void refresh(); }, [refresh, loaded, source]);
 
   // The import menu belongs to the screen it was opened from: "import a family" to the home screen, "import under an agent"
   // to the canvas. When the screen changes under it (a family is opened, or the person goes back), it closes.

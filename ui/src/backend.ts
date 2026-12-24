@@ -2,6 +2,7 @@
  * (family.json + prompts by agent id) and the UI's family (prompt on each agent). */
 import { api, folderForm, pickable, stream, type OnEvent } from "./api";
 import { layout, walk } from "./state/tree";
+import { ID } from "./state/useIdField";
 import type { Agent, AgentSettings, Effort, Family, Origin } from "./types/family";
 import type { Issue } from "./types/issue";
 
@@ -16,13 +17,14 @@ export interface FamilySummary extends CardFields {
   publishedFamilyVersion: string | null; // the familyVersion last pushed to GitHub by Protean
   listed: boolean; // the published repo is in the marketplace
   unsaved: boolean; // a draft edits it: the card shows the draft's picture and numbers
+  canPublish: boolean; // it is named after the signed-in GitHub user
 }
 export type DraftSummary = CardFields;
 /** The values of one MCP server. Sent: a name with a value is set, one sent empty is cleared, one left out keeps what is stored;
  * `oauthClientSecret` null keeps it, "" clears it. */
-export interface McpValues { clientHeaders: Record<string, string>; serverEnv: Record<string, string>; oauthClientSecret?: string | null }
+interface McpValues { clientHeaders: Record<string, string>; serverEnv: Record<string, string>; oauthClientSecret?: string | null }
 /** What the editor sends with an autosave: only the values it knows, by agent id, then MCP id, skill id or hook id. */
-export interface Secrets {
+interface Secrets {
   mcps: Record<string, Record<string, McpValues>>;
   skills: Record<string, Record<string, Record<string, string>>>; // a skill's environment variables
   hooks: Record<string, Record<string, Record<string, string>>>; // a hook's environment variables
@@ -34,7 +36,7 @@ export interface Stored {
   hooks: Record<string, Record<string, string[]>>;
 }
 /** As it is stored and sent: the settings, and the tool call timeouts by MCP server id. */
-export type SentSettings = AgentSettings & { mcpTimeouts?: Record<string, number> };
+type SentSettings = AgentSettings & { mcpTimeouts?: Record<string, number> };
 /** What an agent runs with, as only the backend can work out. `connectionId`, `model` and `contextWindow`
  * are the ones in use (the person's or the default), null when there is none. `efforts` is empty for a
  * model that cannot reason. `bashLocked`: why Bash cannot be turned off, or null. */
@@ -68,8 +70,9 @@ export interface FamilyOut {
   settings: Record<string, SentSettings>; agents: Record<string, AgentInfo>; editor: Editor;
   connections: ConnectionChoice[]; models: Suggestions; signIn: SignIns;
   defaultBump?: Bump | null; // drafts only; null: a first save keeps its version
+  rewritten?: string[]; // after a merge: the agents whose prompt blocks were written again
 }
-export type DraftSource =
+type DraftSource =
   | { kind: "blank"; repo: string }
   | { kind: "family"; name: string }
   | { kind: "import"; importId: string; owner: string; repo: string };
@@ -87,16 +90,19 @@ export const createDraft = (source: DraftSource) => api<FamilyOut>("/drafts", "P
 export const getFamily = (name: string) => api<FamilyOut>(`/families/${name}`);
 export const discardImport = (importId: string) => api<null>(`/imports/${importId}`, "DELETE").catch(() => null);
 
-/** An autosave answers with the draft's new `updatedAt` and what is wrong, or worth fixing, in it now. */
-export const putDraft = (name: string, f: Family, baseUpdatedAt: number | null, saved: Family | null) =>
-  api<{ updatedAt: number; issues: Issue[]; agents: Record<string, AgentInfo>; signIn: SignIns }>(`/drafts/${name}`, "PUT", { ...toDoc(f), baseUpdatedAt, moves: saved ? movesBetween(saved, f) : [] });
+/** An autosave answers with the draft's new `updatedAt`, what is wrong, or worth fixing, in it now,
+ * and the prompts whose blocks the backend wrote again. `rebuildPrompts`: agents whose blocks to
+ * write whatever they hold. */
+export const putDraft = (name: string, f: Family, baseUpdatedAt: number | null, saved: Family | null, rebuildPrompts: string[]) =>
+  api<{ updatedAt: number; issues: Issue[]; agents: Record<string, AgentInfo>; signIn: SignIns; prompts: Record<string, string> }>(
+    `/drafts/${name}`, "PUT", { ...toDoc(f), baseUpdatedAt, moves: saved ? movesBetween(saved, f) : [], rebuildPrompts });
 
 /** The values of one MCP server, skill or hook: the only way to read them, one entry at a time. A draft
  * is asked where it exists (`materialized`), else the saved family. */
 const item = (name: string, agentId: string, kind: ItemKind, itemId: string) => `/families/${name}/agents/${agentId}/${kind}/${itemId}`;
 /** One group of one entry's values, name -> value: what an eye button asks for, and no more. A skill
  * or hook has only "env". */
-export type ValueGroup = "headers" | "env" | "oauth";
+type ValueGroup = "headers" | "env" | "oauth";
 const value = (name: string, agentId: string, kind: ItemKind, itemId: string, group: ValueGroup, key: string) =>
   api<{ value: string | null }>(`${item(name, agentId, kind, itemId)}/values/${group}/${encodeURIComponent(key)}`, "POST").then((r) => r.value);
 export const askMcpHeader = (name: string, agentId: string, mcpId: string, key: string) => value(name, agentId, "mcps", mcpId, "headers", key);
@@ -105,12 +111,7 @@ export const askMcpClientSecret = (name: string, agentId: string, mcpId: string)
 export const askSkillValue = (name: string, agentId: string, skillId: string, key: string) => value(name, agentId, "skills", skillId, "env", key);
 export const askHookValue = (name: string, agentId: string, hookId: string, key: string) => value(name, agentId, "hooks", hookId, "env", key);
 
-/** The blocks of a prompt that need the draft's folders: the tools block, and the skills block of each
- * agent in `skills` (skill ids by agent id). The skills are read from the draft's folder, so the upload comes first. */
-export const getPromptSections = (name: string, skills: Record<string, string[]>) =>
-  api<{ tools: string; skills: Record<string, string> }>(`/drafts/${name}/prompt-sections`, "POST", { skills });
-
-export interface ToolParam { name: string; type: string | null; required: boolean; description: string }
+interface ToolParam { name: string; type: string | null; required: boolean; description: string }
 export interface ToolOut { name: string; description: string; params: ToolParam[] }
 export interface ToolsOut { server: string | null; tools: ToolOut[] }
 /** Connect to an MCP server (starting it when Protean runs it) and list its tools, with what each takes. It reads the
@@ -119,7 +120,7 @@ export const listMcpTools = (name: string, agentId: string, mcpId: string) =>
   api<ToolsOut>(`${item(name, agentId, "mcps", mcpId)}/tools`, "POST");
 
 /** How many files were stored, and how many the picked folder had left out (see `pickable`). */
-export interface Uploaded { files: number; skipped: number; issues: Issue[] } // issues: the draft as it is now
+interface Uploaded { files: number; skipped: number; issues: Issue[] } // issues: the draft as it is now
 
 /** The folder of a skill (`itemId`: its id), or the folder an MCP server or a hook runs in (`itemId`: its `cwd`), stored at <kind>/<agent>/<itemId>/. */
 export async function uploadItem(name: string, agentId: string, kind: ItemKind, itemId: string, files: File[]): Promise<Uploaded> {
@@ -155,18 +156,6 @@ export function toFamily(out: FamilyOut): Family {
   return family;
 }
 
-const empty = (v: unknown) => v == null || (Array.isArray(v) && v.length === 0) || (typeof v === "object" && !Array.isArray(v) && Object.keys(v as object).length === 0);
-/** An optional key with nothing in it is left out of family.json, not written empty. The mandatory
- * ones (an agent's name and description, an MCP server's id and the like) are text, so they stay. */
-function leaveOutEmpty(a: Agent) {
-  a["sub-agents"].forEach(leaveOutEmpty); // the children first: the walk needs their lists
-  const drop = (o: object, ...keys: string[]) => { for (const k of keys) if (empty((o as Record<string, unknown>)[k])) delete (o as Record<string, unknown>)[k]; };
-  for (const m of a.mcps) drop(m, "clientHeaders", "serverEnv", "args", "disabledTools", "toolAliases", "oauth", "headersHelper", "cwd");
-  for (const s of a.skills) drop(s, "env");
-  for (const h of a.hooks) drop(h, "env", "cwd");
-  drop(a, "mcps", "skills", "hooks", "sub-agents");
-}
-
 /** Every agent gets a prompt file, even an empty one: a saved family needs one for each. */
 function toDoc(f: Family): { family: Omit<Family, "name">; prompts: Record<string, string>; secrets: Secrets; settings: Record<string, SentSettings> } {
   const family: Partial<Family> = structuredClone(f);
@@ -183,7 +172,6 @@ function toDoc(f: Family): { family: Omit<Family, "name">; prompts: Record<strin
     for (const h of a.hooks) { // a hook's values are kept under its agent and its id
       if (h.env?.length) (secrets.hooks[a.id] ??= {})[h.id] = h.envValues ?? {};
       delete h.envValues; delete h.envStored; delete h.key; delete h.envOrigin;
-      if (!h.cwd) delete h.cwd; // no folder chosen
     }
     for (const s of a.skills) {
       if (s.env?.length) (secrets.skills[a.id] ??= {})[s.id] = s.envValues ?? {};
@@ -198,13 +186,8 @@ function toDoc(f: Family): { family: Omit<Family, "name">; prompts: Record<strin
       delete m.clientHeaderValues; delete m.serverEnvValues; delete m.oauthClientSecretValue;
       delete m.clientHeaderStored; delete m.serverEnvStored; delete m.oauthClientSecretStored;
       delete m.key; delete m.clientHeaderOrigin; delete m.serverEnvOrigin;
-      if (!m.headersHelper) delete m.headersHelper;
-      if (m.oauth && !m.oauth.clientId && !m.oauth.callbackPort && !m.oauth.scopes && !m.oauth.authServerMetadataUrl) delete m.oauth; // nothing set
-      if (!m.args?.length) delete m.args;
-      if (!m.cwd) delete m.cwd; // no folder chosen
     }
   });
-  leaveOutEmpty(family.agents!);
   return { family: family as Omit<Family, "name">, prompts, secrets, settings };
 }
 
@@ -233,8 +216,6 @@ function keptThings(f: Family): Map<string, Kept> {
   });
   return found;
 }
-
-const ID = /^[a-z0-9][a-z0-9-]*$/;
 
 /** What was renamed between `was` (as last saved) and `now`: an agent's new id moves all it has. The
  * backend takes the kept values and sign-ins along, so the editor never has to fetch them. */
@@ -337,7 +318,8 @@ export interface ChangeKey {
 }
 
 /** Everything the Models screen shows. */
-export interface ModelsOut { connections: Connection[]; models: Suggestions; efforts: Effort[]; defaultEffort: Effort }
+export interface ProviderInfo { id: Provider; name: string; baseUrl: boolean; signIn: boolean }
+interface ModelsOut { providers: ProviderInfo[]; connections: Connection[]; models: Suggestions; efforts: Effort[]; defaultEffort: Effort }
 export const listModels = () => api<ModelsOut>("/models");
 export const addKey = (body: NewKey) => api<Connection>("/models", "POST", body);
 /** Answers with every connection: making one the default changes another one too. */
@@ -355,7 +337,7 @@ export const askKey = (id: string) => api<{ key: string }>(`/models/${id}/key`, 
 /** ---- signing in with ChatGPT (src/protean/providers/chatgpt.py) ---- */
 /** `connectionId`: sign in again the connection that has it, which keeps its id. `background`: the person
  * agrees that runs in the background (jobs, hooks) may use the plan. `label` left out: ChatGPT (and the email). */
-export interface ChatgptRequest { label?: string; background?: boolean; connectionId?: string }
+interface ChatgptRequest { label?: string; background?: boolean; connectionId?: string }
 /** Sign in: `onEvent` gets `url` (open it), and the promise ends with the connection that was saved. Aborting
  * `signal` ends the sign-in. */
 export const chatgptSignIn = (body: ChatgptRequest, onEvent: OnEvent, signal: AbortSignal) =>
@@ -364,7 +346,7 @@ export const chatgptSignIn = (body: ChatgptRequest, onEvent: OnEvent, signal: Ab
 export const pasteChatgpt = (url: string) => api<null>("/models/openai/chatgpt/callback", "POST", { url });
 
 /** Where a connection is used, for the confirmation before it is removed. */
-export interface Usage { direct: Record<string, number>; viaDefault: Record<string, number> }
+export interface Usage { families: number; agents: number }
 export const getConnectionUsage = (connectionId: string) => api<Usage>(`/models/${connectionId}/usage`);
 
 /** Said to the person next to every runtime field: it never leaves this device. */

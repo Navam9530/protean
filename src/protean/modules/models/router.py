@@ -19,6 +19,7 @@ from protean.modules.models.schemas import (
     ModelsOut,
     NewKey,
     Pasted,
+    ProviderOut,
     Public,
     Removed,
     SignedOut,
@@ -39,6 +40,7 @@ async def list_keys() -> ModelsOut:
     (never what they hold), and what its forms offer (model names, without the deprecated ones,
     and the thinking efforts). Nothing else of the catalogue leaves the backend."""
     return ModelsOut(
+        providers=[ProviderOut.model_validate(p) for p in config.PROVIDERS],
         connections=[public(c) for c in store.connections()],
         models={p: catalogue.names(p) for p in catalogue.load().root},
         efforts=list(config.EFFORTS),
@@ -164,19 +166,17 @@ async def get_usage(connection_id: ConnectionId) -> UsageOut:
     """Where a connection is used, for the confirmation before it is removed."""
     default = store.default_connection()
     is_default = default is not None and default.id == connection_id
-    direct: dict[str, int] = {}
-    via_default: dict[str, int] = {}
+    families = agents = 0
     for name in family_names():
         scope = current(name)
         root = config.DRAFTS_DIR if scope == "draft" else config.FAMILIES_DIR
         ids = agent_ids(read_json(root / name / "family.json") or {})
         stored = settings_store.read_all(scope, name)
         chosen = [stored[i].connection_id if i in stored else None for i in ids]
-        if named := chosen.count(connection_id):
-            direct[name] = named
-        if is_default and (unset := chosen.count(None)):
-            via_default[name] = unset
-    return UsageOut(direct=direct, via_default=via_default)
+        used = chosen.count(connection_id) + (chosen.count(None) if is_default else 0)
+        families += bool(used)
+        agents += used
+    return UsageOut(families=families, agents=agents)
 
 
 @router.post("/{connection_id}/key", response_model=KeyOut)

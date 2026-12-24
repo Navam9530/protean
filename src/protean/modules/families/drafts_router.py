@@ -22,8 +22,6 @@ from protean.modules.families.schemas import (
     FamilyOut,
     Kept,
     PickedFolder,
-    PromptSections,
-    PromptSectionsRequest,
     Saved,
     SaveRequest,
     Uploaded,
@@ -46,17 +44,6 @@ async def create_draft(source: DraftSource, response: Response) -> FamilyOut:
     if not created:
         response.status_code = 200
     return draft
-
-
-@drafts_router.post("/{name}/prompt-sections", response_model=PromptSections)
-async def draft_prompt_sections(
-    name: Name, request: PromptSectionsRequest
-) -> PromptSections:
-    """The blocks of an agent's prompt that need the draft's folders: the tools block (the same for
-    every agent that has sub-agents) and, for each agent in `skills`, the block of the skills listed
-    for it, read from their SKILL.md files in the draft. Reads only; the UI writes them into the
-    prompts (see family/prompt_sections.py)."""
-    return store.blocks(name, request)
 
 
 @drafts_router.put("/{name}", response_model=Saved)
@@ -121,7 +108,7 @@ async def save_draft_as_family(
 
     Events: stage (schema, agents, keys, configuration, readiness, tools, workspace, promote), tree, agent, check,
     ready, warning, then one
-    `done` ({name, version, bumped, changed}) or one `error`. The draft is deleted on success and
+    `done` ({familyVersion, changed, settingsChanged}) or one `error`. The draft is deleted on success and
     left as it is on failure. `bump` (patch, minor or major) raises the version: of the saved family
     when one of this name exists and the draft changed it (a patch when `bump` is left out), and
     of the draft's own version on a first save, where leaving `bump` out keeps that version.

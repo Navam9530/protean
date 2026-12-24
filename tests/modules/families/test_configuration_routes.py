@@ -188,7 +188,7 @@ def test_usage_counts_direct_and_inherited_connections(client) -> None:
     blank_draft(client)
     cid = add_key(client)
     usage = client.get(f"/api/models/{cid}/usage").json()
-    assert usage == {"direct": {}, "viaDefault": {NAME: 1}}
+    assert usage == {"families": 1, "agents": 1}
     put_settings(client, {"root": {"connectionId": cid, "model": "claude-fable-5-2"}})
     usage = client.get(f"/api/models/{cid}/usage").json()
-    assert usage == {"direct": {NAME: 1}, "viaDefault": {}}
+    assert usage == {"families": 1, "agents": 1}

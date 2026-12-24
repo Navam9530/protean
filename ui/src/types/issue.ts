@@ -2,7 +2,7 @@
 export interface Issue {
   severity: "error" | "warning";
   message: string;
-  // "settings": a runtime setting of this device (see state/configuration.ts), never a family.json problem
+  // "settings": a runtime setting of this device, never a family.json problem
   kind: "family" | "agent" | "mcp" | "skill" | "hook" | "settings";
   agentId?: string; // the agent, for an agent and for the MCP servers, skills and hooks it has
   itemId?: string; // the MCP server, skill or hook

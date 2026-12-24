@@ -3,7 +3,7 @@ import { create } from "zustand";
 const SHOWN_MS = 4000;
 const SHOWN_WITH_BUTTON_MS = 6000; // a button needs time to be reached
 
-export interface ToastButton {
+interface ToastButton {
   label: string;
   run: () => void;
 }

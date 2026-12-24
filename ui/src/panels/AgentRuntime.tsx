@@ -15,7 +15,7 @@ import type { Agent, AgentSettings } from "../types/family";
 
 const tip = (text: string) => `${text} ${RUNTIME_INFO}`;
 /** The field's own class, so a default value shows as a placeholder (italic, muted - the same look
- * stored.css already gives a secret that has a value but was not typed in this session). */
+ * as a secret that has a value but was not typed in this session). */
 const cls = (base: string, isDefault: boolean) => `${base}${isDefault ? " stored" : ""}`;
 const number = (text: string) => (text ? Number(text) : undefined);
 const whole = (text: string) => (text ? Math.trunc(Number(text)) : undefined);

@@ -84,9 +84,7 @@ def test_the_first_save_promotes_the_draft_and_keeps_its_version(client, home) -
         "promote",
     ]
     assert done(events) == {
-        "name": NAME,
         "familyVersion": "0.1.0",
-        "bumped": False,
         "changed": True,
         "settingsChanged": False,
     }
@@ -150,9 +148,7 @@ def test_an_edit_that_changed_something_gets_a_new_version(client, home) -> None
     edit_prompt(client, "You lead, differently.")
     result = done(save(client))
     assert result == {
-        "name": NAME,
         "familyVersion": "0.1.1",
-        "bumped": True,
         "changed": True,
         "settingsChanged": False,
     }
@@ -173,7 +169,7 @@ def test_the_bump_size_is_the_users_choice(client, home, bump, expected) -> None
 def test_a_first_save_can_bump_the_version_it_came_with(client, home) -> None:
     draft_from_import(client, home)
     result = done(save(client, bump="minor"))
-    assert result["familyVersion"] == "0.2.0" and result["bumped"] is True
+    assert result["familyVersion"] == "0.2.0"
     assert saved_version(home) == "0.2.0"
 
 
@@ -186,9 +182,7 @@ def test_an_edit_with_no_changes_saves_nothing_and_keeps_the_version(
     client.post("/api/drafts", json={"kind": "family", "name": NAME})
     result = done(save(client, bump="major"))
     assert result == {
-        "name": NAME,
         "familyVersion": "0.1.0",
-        "bumped": False,
         "changed": False,
         "settingsChanged": False,
     }

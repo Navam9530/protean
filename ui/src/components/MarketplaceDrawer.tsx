@@ -3,27 +3,21 @@ import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
-import { AlertTriangle, ArrowLeft, Check, ExternalLink, FolderUp, Import, Search, Star, Tag, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, ExternalLink, Import, Search, Star, Tag, X } from "lucide-react";
 import { getRepoDetail, importFolder, importRepo, searchRepos, type ImportedFamily, type RepoDetail, type RepoSummary, type SearchResult } from "../marketplaceApi";
 import { createDraft, discardImport } from "../backend";
 import { ago } from "../state/family";
-import { ownsRepo, useProfile } from "../state/profile";
+import { useProfile } from "../state/profile";
 import { useMarketplace } from "../state/marketplace";
 import { useStore } from "../state/store";
 import { Avatar } from "./Sidebar";
 import Dropdown from "./Dropdown";
 import MergeDialog from "./MergeDialog";
+import FolderButton from "./FolderButton";
 import ImportDialog from "./ImportDialog";
 import ResizeHandle from "./ResizeHandle";
 import { useRun } from "./Progress";
-
-/** What each expected file means. `blocking` ones disable Import, the rest only warn. */
-const CHECKS = [
-  { key: "familyJson", label: "family.json", blocking: true, missing: "Not a family: family.json was not found." },
-  { key: "license", label: "LICENSE", blocking: false, missing: "No license, so you may not be allowed to reuse it." },
-  { key: "prompts", label: "prompts/", blocking: true, missing: "No prompts folder. Every agent needs a prompt file, so this can’t be imported." },
-  { key: "readme", label: "README.md", blocking: false, missing: "No README." },
-] as const;
+import { useEscape } from "../state/useEscape";
 
 export default function MarketplaceDrawer() {
   const { target, close } = useMarketplace();
@@ -44,7 +38,6 @@ export default function MarketplaceDrawer() {
   const [version, setVersion] = useState(""); // "" is the default branch
   const chosen = useRef(""); // the same, for answers that arrive late
   const [pending, setPending] = useState<ImportedFamily | null>(null); // imported, waiting to be merged
-  const profile = useProfile();
   const busy = run.running;
 
   useEffect(() => {
@@ -70,11 +63,7 @@ export default function MarketplaceDrawer() {
     }
   }
 
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !pending) close(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [close, pending]);
+  useEscape(close, !pending);
 
   if (!target) return null;
   const underAgent = target.kind === "agent";
@@ -133,7 +122,7 @@ export default function MarketplaceDrawer() {
     setPending(null);
   }
 
-  const blocked = !!detail && CHECKS.some((c) => c.blocking && !detail.has[c.key]);
+  const blocked = !!detail && detail.checks.some((c) => c.blocking && !c.ok);
 
   return (
     <>
@@ -158,12 +147,7 @@ export default function MarketplaceDrawer() {
             <div className="mp-upload">
               <b>Not on GitHub yet?</b>
               <div>
-                <label className={`btn ${busy ? "disabled" : ""}`}>
-                  <FolderUp size={14} /> Choose a family folder
-                  <input type="file" hidden disabled={busy}
-                    // @ts-expect-error webkitdirectory is not in the DOM typings
-                    webkitdirectory="" onChange={(e) => { void doUpload(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-                </label>
+                <FolderButton label="Choose a family folder" busy={busy} busyLabel="Choose a family folder" onPick={(files) => void doUpload(files)} />
               </div>
               <p className="hint" style={{ margin: "6px 0 0" }}>The family is named after the folder: {owner}_folder-name.</p>
             </div>
@@ -224,18 +208,15 @@ export default function MarketplaceDrawer() {
           ) : (
             <>
               <ul className="mp-checks">
-                {CHECKS.map((c) => {
-                  const ok = detail.has[c.key];
-                  return (
-                    <li key={c.key} className={ok ? "ok" : c.blocking ? "bad" : "warn"} title={ok ? undefined : c.missing}>
-                      {ok ? <Check size={13} /> : <AlertTriangle size={13} />}
-                      <code>{c.label}</code>
-                    </li>
-                  );
-                })}
+                {detail.checks.map((c) => (
+                  <li key={c.label} className={c.ok ? "ok" : c.blocking ? "bad" : "warn"} title={c.ok ? undefined : c.message}>
+                    {c.ok ? <Check size={13} /> : <AlertTriangle size={13} />}
+                    <code>{c.label}</code>
+                  </li>
+                ))}
               </ul>
-              {CHECKS.filter((c) => !detail.has[c.key]).map((c) => (
-                <p key={c.key} className={`mp-problem ${c.blocking ? "bad" : "warn"}`}><AlertTriangle size={12} /> {c.missing}</p>
+              {detail.checks.filter((c) => !c.ok).map((c) => (
+                <p key={c.label} className={`mp-problem ${c.blocking ? "bad" : "warn"}`}><AlertTriangle size={12} /> {c.message}</p>
               ))}
               <button className="btn primary mp-import" disabled={blocked || busy} onClick={() => void doImport(picked)}>
                 <Import size={14} /> {busy ? "Importing…" : underAgent ? `Import under “${target.parentId}”` : "Import family"}
@@ -243,7 +224,7 @@ export default function MarketplaceDrawer() {
               <p className="mp-hint">
                 {underAgent
                   ? "You choose next whether to add it as a sub-agent or merge it into this agent."
-                  : ownsRepo(profile, picked.owner)
+                  : detail.mine
                     ? <>Saved as {picked.owner}_{picked.repo}. <b>You can run it</b>, and because this is your own repository you can push changes back to it. Open it on the canvas, then Save.</>
                     : <>Saved as {picked.owner}_{picked.repo}. <b>You can run it</b>, but you can’t publish it, since it isn’t yours. Open it on the canvas, then Save.</>}
               </p>

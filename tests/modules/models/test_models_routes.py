@@ -295,6 +295,7 @@ def test_a_provider_without_a_preferred_model_cannot_be_made_default_alone(
 
 def test_the_list_offers_only_the_names_worth_offering(client) -> None:
     got = client.get(URL).json()
+    assert [p["id"] for p in got.pop("providers")] == ["openai", "google", "anthropic"]
     assert got == {
         "connections": [],
         "models": {

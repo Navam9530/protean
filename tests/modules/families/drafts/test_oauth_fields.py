@@ -98,7 +98,7 @@ def test_a_server_that_sends_its_own_authorization_does_not_sign_in(
     client, draft
 ) -> None:
     draft["family"]["agents"]["mcps"] = [
-        {**EXTERNAL, "clientHeaders": ["authorization"], "oauth": {}}
+        {**EXTERNAL, "clientHeaders": ["authorization"], "oauth": {"scopes": "a"}}
     ]
     draft["secrets"] = {
         "mcps": {"root": {"notion": {"clientHeaders": {"authorization": "Bearer x"}}}}

@@ -74,6 +74,10 @@ def done(events: Events) -> dict:
     return events[-1][1]
 
 
+def warned(events: Events) -> list[str]:
+    return [data["message"] for event, data in events if event == "warning"]
+
+
 def failed(events: Events) -> dict:
     assert events[-1][0] == "error", events[-3:]
     return events[-1][1]
@@ -81,14 +85,8 @@ def failed(events: Events) -> dict:
 
 def test_import_returns_the_family_and_keeps_a_draft(client, home) -> None:
     body = done(do_import(client, good_files()))
-    assert (body["owner"], body["repo"], body["familyVersion"]) == (
-        "me",
-        "code-crew",
-        "0.1.0",
-    )
-    assert body["warnings"] == []
-    assert body["prompts"] == {"lead": "You lead.", "reviewer": "You review."}
-    assert "prompt" not in body["agents"]
+    assert set(body) == {"importId", "owner", "repo"}  # all the UI uses
+    assert (body["owner"], body["repo"]) == ("me", "code-crew")
     folder = home / "imports" / body["importId"]
     assert (folder / "family.json").is_file() and (
         folder / "prompts" / "lead.md"
@@ -130,7 +128,7 @@ def test_import_streams_stages_then_agents_then_done(client) -> None:
 def test_missing_license_and_readme_are_warnings(client) -> None:
     files = good_files()
     del files["LICENSE"], files["README.md"]
-    warnings = done(do_import(client, files))["warnings"]
+    warnings = warned(do_import(client, files))
     assert any("No LICENSE" in w for w in warnings)
     assert any("No README" in w for w in warnings)
 
@@ -241,7 +239,7 @@ def test_files_not_listed_in_family_json_are_reported_and_ignored(client) -> Non
             "skills/nobody/x/SKILL.md": "x",
         }
     )
-    warnings = done(do_import(client, files))["warnings"]
+    warnings = warned(do_import(client, files))
     for path in (
         "prompts/ghost.md",
         "skills/lead/stray/",
@@ -321,7 +319,8 @@ def test_import_accepts_present_skill_and_mcp_folders(client) -> None:
         **{"skills/lead/pr-review/SKILL.md": "s", "mcps/lead/files/server.py": "m"}
     )
     files["family.json"] = json.dumps(fam)
-    assert done(do_import(client, files))["warnings"] == []
+    events = do_import(client, files)
+    assert done(events) and warned(events) == []
 
 
 def invalid(client, files, message: str) -> None:
@@ -535,12 +534,7 @@ def do_upload(client, files: dict[str, str | bytes], top="code-crew"):
 def test_an_uploaded_folder_is_validated_like_an_import(client, home) -> None:
     profile.set_github("me", None)
     body = done(do_upload(client, good_files()))
-    assert (body["owner"], body["repo"], body["familyVersion"]) == (
-        "me",
-        "code-crew",
-        "0.1.0",
-    )
-    assert body["prompts"] == {"lead": "You lead.", "reviewer": "You review."}
+    assert (body["owner"], body["repo"]) == ("me", "code-crew")
     assert (home / "imports" / body["importId"] / "family.json").is_file()
 
 

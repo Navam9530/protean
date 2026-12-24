@@ -107,6 +107,13 @@ NEW_HOOK = {"id": "hook", "event": "turnEnd", "action": ""}
 DEFAULT_BUMP = "patch"  # of a saved family that is saved again
 
 # What an agent's runtime settings are until the person changes them (see family/settings.py).
+# The providers of model keys, in the order the Models screen lists them. `base_url`: a key can have
+# the address of a compatible service; `sign_in`: the provider has a sign-in as well.
+PROVIDERS = (
+    {"id": "openai", "name": "OpenAI", "base_url": True, "sign_in": True},
+    {"id": "google", "name": "Google", "base_url": False, "sign_in": False},
+    {"id": "anthropic", "name": "Anthropic", "base_url": False, "sign_in": False},
+)
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_EFFORT = "medium"
 DEFAULT_COMPACTION_PCT = 90.0  # of the model's window, capped by RESERVE_TOKENS below

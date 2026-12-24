@@ -7,7 +7,7 @@ import { useStore } from "../state/store";
 import type { Issue } from "../types/issue";
 import { StageList, useRun } from "./Progress";
 
-interface Saved { name: string; familyVersion: string; bumped: boolean; changed: boolean; settingsChanged: boolean }
+interface Saved { familyVersion: string; changed: boolean; settingsChanged: boolean }
 
 /** Saves the draft as a family, showing the backend's checks as they run. */
 /** `onClose` says whether it saved, and, when a problem was clicked, which one (the screen then goes to it). */

@@ -184,7 +184,15 @@ class Pasted(_Body):
     url: str
 
 
+class ProviderOut(CamelModel):
+    id: str
+    name: str
+    base_url: bool  # a key can have the address of a compatible service
+    sign_in: bool  # "Continue with ChatGPT"
+
+
 class ModelsOut(CamelModel):
+    providers: list[ProviderOut]  # in the order the screen lists them
     connections: list[Public]
     models: dict[str, list[str]]  # names to suggest, by provider
     efforts: list[str]
@@ -192,12 +200,11 @@ class ModelsOut(CamelModel):
 
 
 class UsageOut(CamelModel):
-    """Where a connection is used, for the confirmation before it is removed: by name, how many
-    agents rely on it directly, and (only when it is the default) how many more inherit it because
-    they have none of their own."""
+    """Where a connection is used, for the confirmation before it is removed: the agents that name
+    it, and (when it is the default) those that have none of their own, and their families."""
 
-    direct: dict[str, int]
-    via_default: dict[str, int]
+    families: int
+    agents: int
 
 
 class KeyOut(CamelModel):

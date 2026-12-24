@@ -1,13 +1,10 @@
-import { useEffect, type ReactNode } from "react";
+import { type ReactNode } from "react";
+import { useEscape } from "../state/useEscape";
 
 export default function ConfirmDialog({ title, children, confirmLabel = "Delete", onConfirm, onCancel }: {
   title: string; children: ReactNode; confirmLabel?: string; onConfirm: () => void; onCancel: () => void;
 }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onCancel(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onCancel]);
+  useEscape(onCancel);
   return (
     <div className="overlay" onClick={onCancel}>
       <div className="dialog" role="alertdialog" onClick={(e) => e.stopPropagation()}>

@@ -14,6 +14,7 @@ from protean.family import settings as settings_store
 from protean.family.folder import (
     agent_ids,
     build_folder,
+    compact,
     copy_family,
     family_json,
     read_prompts,
@@ -30,8 +31,6 @@ from protean.modules.families.schemas import (
     FamilyOut,
     FromFamily,
     FromImport,
-    PromptSections,
-    PromptSectionsRequest,
     Saved,
 )
 from protean.runtime import family_issues
@@ -105,21 +104,6 @@ def read(name: str) -> FamilyOut:
     )
 
 
-def blocks(name: str, request: PromptSectionsRequest) -> PromptSections:
-    """The tools block, and the skills block of each agent asked about, read from the draft's
-    SKILL.md files."""
-    folder = _folder(name)
-    if not (folder / "family.json").is_file():
-        raise AppError(404, NOT_FOUND, f"There is no draft named “{name}”.")
-    return PromptSections(
-        tools=prompt_sections.tools_block(),
-        skills={
-            agent_id: prompt_sections.skills_block(folder, agent_id, skill_ids)
-            for agent_id, skill_ids in request.skills.items()
-        },
-    )
-
-
 def _forget_values(name: str) -> None:
     """A new family starts without values or settings: any left under its name are from an
     earlier one."""
@@ -185,7 +169,17 @@ def write(name: str, doc: DraftEdit) -> Saved:
         raise AppError(
             409, CONFLICT, "This draft was changed elsewhere. Reload it to continue."
         )
+    doc.family = compact(doc.family)
     safety.check_draft(folder, doc.family, doc.prompts)
+    rewritten = prompt_sections.refresh(
+        folder,
+        read_json(folder / "family.json") or {},
+        doc.family,
+        doc.prompts,
+        saved=read_prompts(folder),
+        rebuild=doc.rebuild_prompts,
+    )
+    doc.prompts.update(rewritten)
     write_files(folder, doc)
     make_settings(name, doc.settings)
     if doc.moves:
@@ -202,6 +196,7 @@ def write(name: str, doc: DraftEdit) -> Saved:
         issues=family_issues.of("draft", name),
         agents=editor.runtime("draft", name, doc.family)["agents"],
         sign_in=oauth.statuses("draft", name, doc.family),
+        prompts=rewritten,
     )
 
 

@@ -5,7 +5,6 @@ from typing import Annotated, Any, Literal
 from pydantic import Field, StringConstraints
 
 from protean.core.patterns import (
-    ID_PATTERN,
     IMPORT_ID_PATTERN,
     NAME_PATTERN,
     OWNER_PATTERN,
@@ -66,6 +65,9 @@ class DraftEdit(DraftDoc):
     secrets: Secrets | None = None
     # Where kept values are now, for what was renamed since the last autosave.
     moves: list[Move] = Field(default_factory=list)
+    # Agents whose prompt blocks are to be written again: a skill folder was uploaded anew, or
+    # the person typed in the prompt while the autosave that rewrote it was on its way.
+    rebuild_prompts: list[str] = Field(default_factory=list)
     # This device's settings, by agent id: an agent given here is replaced by it (but keeps its
     # colour if none is given), one left out keeps what is stored.
     settings: dict[str, AgentConfig] | None = None
@@ -74,23 +76,6 @@ class DraftEdit(DraftDoc):
 class Uploaded(CamelModel):
     files: int
     issues: list[Issue] = Field(default_factory=list)  # the draft as it is now
-
-
-Id = Annotated[str, Field(pattern=ID_PATTERN)]  # an agent or a skill
-
-
-class PromptSectionsRequest(CamelModel):
-    """The skills of each agent whose prompt the UI is about to write: skill ids by agent id."""
-
-    skills: dict[Id, list[Id]] = Field(default_factory=dict)
-
-
-class PromptSections(CamelModel):
-    """The blocks of a prompt that need the draft's folders (see family/prompt_sections.py).
-    `skills` has the block of each agent asked about: empty when none of its skills can be listed."""
-
-    tools: str
-    skills: dict[str, str]
 
 
 class Defaults(CamelModel):
@@ -151,6 +136,8 @@ class Saved(CamelModel):
     issues: list[Issue] = Field(default_factory=list)  # the draft as it is now
     agents: dict[str, AgentInfo] = Field(default_factory=dict)
     sign_in: dict[str, dict[str, SignInStatus]] = Field(default_factory=dict)
+    # The prompts the backend rewrote, by agent id (see family/prompt_sections.py)
+    prompts: dict[str, str] = Field(default_factory=dict)
 
 
 class Home(CamelModel):
@@ -180,6 +167,9 @@ class FamilyOut(Opened):
         None  # send it back as `baseUpdatedAt` with the next autosave
     )
     default_bump: Bump | None = None  # None: a first save keeps its version
+    rewritten: list[str] = Field(
+        default_factory=list
+    )  # after a merge: the agents whose prompt blocks were written again
 
 
 MAX_PATHS = (

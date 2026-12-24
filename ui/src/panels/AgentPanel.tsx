@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { Trash2, X, FolderUp } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 import { useStore } from "../state/store";
+import { ID_RULE, useIdField } from "../state/useIdField";
 import { findAgent, walk } from "../state/tree";
 import { uploadItem } from "../backend";
 import { skippedNote } from "../api";
-import { slugify } from "../state/family";
-import { skillFolderChanged } from "../state/promptSync";
+import { folderId, NO_FOLDER_ID } from "../state/family";
 import { mark, ofAgent, ofField, ofItem, worst } from "../state/issues";
 import type { Issue } from "../types/issue";
+import FolderButton from "../components/FolderButton";
 import ConfirmDialog from "../components/ConfirmDialog";
 import InfoTip from "../components/InfoTip";
 import Issues from "../components/Issues";
@@ -30,7 +31,7 @@ const tabOf = (i: Issue): Tab =>
 const ofServer = (i: Issue) => i.kind === "mcp" || i.field === "timeout";
 
 export default function AgentPanel() {
-  const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft, setIssues } = useStore();
+  const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft, setIssues, rebuildPrompts } = useStore();
   const issues = useStore((s) => s.issues);
   const focus = useStore((s) => s.focus);
   const [skillError, setSkillError] = useState<string | null>(null);
@@ -42,8 +43,7 @@ export default function AgentPanel() {
   const [tab, setTab] = useState<Tab>(() => { const first = mine.find((i) => i.severity === "error") ?? mine[0]; return first ? tabOf(first) : "general"; });
   const [toolsTab, setToolsTab] = useState<ToolsTab>("mcps");
   const [promptTab, setPromptTab] = useState<"main" | "summary">("main");
-  const [idText, setIdText] = useState(agent?.id ?? "");
-  const [idErr, setIdErr] = useState(false);
+  const idField = useIdField(agent?.id ?? "", (id) => !!draft && !!findAgent(draft.agents, id), (id) => { if (agent) renameAgentId(agent.id, id); });
   const [confirm, setConfirm] = useState(false);
   useEffect(() => { // a click on a problem in the save dialog
     if (!focus || focus.agentId !== selectedId) return;
@@ -64,16 +64,16 @@ export default function AgentPanel() {
   /** Upload first, then list the id in family.json (autosave writes it). */
   async function addSkill(files: File[]) {
     if (!files.length || !draft) return;
-    const id = slugify(files[0].webkitRelativePath.split("/")[0]);
+    const id = folderId(files);
     setSkillError(null); setSkillNote(null);
-    if (!id) return setSkillError("The folder name must contain letters or digits.");
+    if (!id) return setSkillError(NO_FOLDER_ID);
     setUploading(true);
     try {
       await ensureDraft(); // the folder goes into the draft, which is made on the first change
       const out = await uploadItem(draft.name, agent!.id, "skills", id, files);
       setSkillNote(skippedNote(out.skipped) || null);
       if (!agent!.skills.some((s) => s.id === id)) set({ skills: [...agent!.skills, { id, key: crypto.randomUUID() }] });
-      else { setIssues(out.issues); skillFolderChanged(agent!.id); } // the same folder again: its issues, and its front matter, may have changed
+      else { setIssues(out.issues); rebuildPrompts(agent!.id); } // the same folder again: its issues, and its front matter, may have changed
     } catch (e) { setSkillError((e as Error).message); }
     setUploading(false);
   }
@@ -120,26 +120,15 @@ export default function AgentPanel() {
                   <InfoTip text="This agent's short name in files and folders: prompts/<id>.md, and its skills, MCP and hook folders. Lowercase letters, digits and dashes. It can't change once the agent has skills or folders." />
                 </label>
                 <input
-                  className={`input mono ${idErr ? "error" : mark(at("id"))}`}
-                  value={idText}
+                  className={`input mono ${idField.wrong ? "error" : mark(at("id"))}`}
                   disabled={idLocked}
                   title={idLocked ? "Remove this agent’s skills and folders to change its id" : undefined}
-                  // the agent is renamed when the field is left (or on Enter), not at every key
-                  onChange={(e) => {
-                    const v = e.target.value.toLowerCase();
-                    setIdText(v);
-                    setIdErr(!/^[a-z0-9][a-z0-9-]*$/.test(v) || (v !== agent.id && !!findAgent(draft.agents, v)));
-                  }}
-                  onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
-                  onBlur={() => {
-                    if (idErr) { setIdText(agent.id); setIdErr(false); }
-                    else if (idText !== agent.id) renameAgentId(agent.id, idText);
-                  }}
+                  {...idField.props}
                 />
                 <Issues list={at("id")} />
               </div>
             </div>
-            {idErr && <p className="hint" style={{ color: "var(--danger)", marginTop: -8 }}>IDs must be unique, lowercase letters, digits or dashes.</p>}
+            {idField.wrong && <p className="hint" style={{ color: "var(--danger)", marginTop: -8 }}>{ID_RULE}</p>}
             <Issues list={at("sub-agents")} />
             <div className={`field ${mark(at("description"))}`}>
               <label>Description <Req />
@@ -221,12 +210,7 @@ export default function AgentPanel() {
               <SkillRow key={s.id} draft={draft.name} agentId={agent.id} skill={s} issues={ofItem(mine, "skill", s.id)} onRemove={() => dropSkill(s.id)}
                 onChange={(n) => set({ skills: agent.skills.map((x) => (x.id === s.id ? n : x)) })} />
             ))}
-            <label className={`btn ${uploading ? "disabled" : ""}`}>
-              <FolderUp size={14} /> {uploading ? "Uploading…" : "Add a skill folder"}
-              <input type="file" hidden disabled={uploading}
-                // @ts-expect-error webkitdirectory is not in the DOM typings
-                webkitdirectory="" onChange={(e) => { void addSkill(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
-            </label>
+            <FolderButton label="Add a skill folder" busy={uploading} onPick={(files) => void addSkill(files)} />
             {skillNote && <p className="hint">{skillNote}</p>}
             {skillError && <div className="mp-error">{skillError}</div>}
           </>

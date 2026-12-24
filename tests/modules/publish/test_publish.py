@@ -180,7 +180,6 @@ def test_a_first_publish_creates_the_repo_and_everything_in_it(client, gh) -> No
     result = done(events)
     assert result == {
         "url": "https://github.com/me/code-crew",
-        "commit": "c2",
         "tag": "v0.1.0",
         "familyVersion": "0.1.0",
     }
@@ -247,7 +246,7 @@ def test_nothing_changed_makes_no_commit_but_still_tags(client, gh) -> None:
     g = gh()
     g.remote_as_tree = lambda: g.tree  # the new snapshot equals the one on GitHub
     events = publish(client)
-    assert done(events)["commit"] == "c1"
+    assert done(events)["tag"] == "v0.1.0"
     assert g.commit == {}
     assert ("stage", {"id": "commit", "state": "done", "note": "no changes"}) in events
 

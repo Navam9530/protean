@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Eye, EyeOff, LogOut, Pencil, Plus, Star, Trash2, X } from "lucide-react";
-import { askKey, getConnectionUsage, type ChangeKey, type Connection, type Effort, type Provider, type Usage } from "../../backend";
-import { PROVIDERS, useModels } from "../../state/models";
+import { askKey, getConnectionUsage, type ChangeKey, type Connection, type Effort, type ProviderInfo, type Usage } from "../../backend";
+import { useModels } from "../../state/models";
+import { useReveal } from "../../state/useReveal";
 import InfoTip from "../../components/InfoTip";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import KeyDialog from "./KeyDialog";
@@ -19,13 +20,9 @@ function Row({ c, onEdit, onAgain, onSignOut, onDelete, onChangeDefault }: {
   c: Connection; onEdit: () => void; onAgain: () => void; onSignOut: () => void; onDelete: () => void;
   onChangeDefault: (patch: ChangeKey) => void;
 }) {
-  const [key, setKey] = useState<string | null>(null); // the key, while it is shown
-  const [problem, setProblem] = useState<string | null>(null);
+  const reveal = useReveal();
+  const key = reveal.values.key ?? null; // the key, while it is shown
   const models = useModels((m) => m.suggestions[c.provider]) ?? [];
-  async function toggle() {
-    if (key !== null) { setKey(null); return; }
-    try { setKey(await askKey(c.id)); setProblem(null); } catch (e) { setProblem((e as Error).message); }
-  }
   return (
     <div className="conn">
       <div className="conn-main">
@@ -47,7 +44,7 @@ function Row({ c, onEdit, onAgain, onSignOut, onDelete, onChangeDefault }: {
         {c.type === "oauth" && <button className={`btn ${c.ended ? "primary" : "ghost"}`} onClick={onAgain}>Sign in again</button>}
         {c.type === "oauth" && !c.ended && <button className="btn ghost icon" title="Sign out" onClick={onSignOut}><LogOut size={14} /></button>}
         {c.type === "apiKey" && (
-          <button className="btn ghost icon" title={key !== null ? "Hide key" : "Show key"} onClick={() => void toggle()}>
+          <button className="btn ghost icon" title={key !== null ? "Hide key" : "Show key"} onClick={() => void reveal.toggle("key", () => askKey(c.id))}>
             {key !== null ? <EyeOff size={14} /> : <Eye size={14} />}
           </button>
         )}
@@ -57,7 +54,7 @@ function Row({ c, onEdit, onAgain, onSignOut, onDelete, onChangeDefault }: {
       {c.modelDeprecated && <div className="kv-missing">The default model “{c.defaultModel}” is deprecated: choose another.</div>}
       {c.ended && !c.signedOut && <div className="issue error">OpenAI would not renew this sign-in. Sign in again to use it.</div>}
       {key !== null && <code className="conn-key">{key}</code>}
-      {problem && <div className="issue error">{problem}</div>}
+      {reveal.problem && <div className="issue error">{reveal.problem}</div>}
       {c.default && <DefaultModel key={`${c.defaultModel}/${c.defaultEffort}`} c={c} models={models} onSave={onChangeDefault} />}
     </div>
   );
@@ -92,8 +89,8 @@ function DefaultModel({ c, models, onSave }: { c: Connection; models: string[]; 
 /** The keys of the model providers. An agent will pick one of them, and its author types the model name,
  * so the same key serves every model of its provider. */
 export default function Models() {
-  const { connections, loaded, error, load, remove, signOut, change } = useModels();
-  const [dialog, setDialog] = useState<{ provider: Provider; editing?: Connection } | null>(null);
+  const { providers, connections, loaded, error, load, remove, signOut, change } = useModels();
+  const [dialog, setDialog] = useState<{ provider: ProviderInfo; editing?: Connection } | null>(null);
   const [chatgpt, setChatgpt] = useState<{ again?: Connection } | null>(null); // signing in with ChatGPT (again: one that is signed in again)
   const [toDelete, setToDelete] = useState<Connection | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null); // where the connection being deleted is used, once asked
@@ -105,7 +102,6 @@ export default function Models() {
     setToDelete(c); setUsage(null);
     void getConnectionUsage(c.id).then(setUsage, () => undefined);
   }
-  const usageCount = (u: Usage | null) => Object.values(u?.direct ?? {}).reduce((a, b) => a + b, 0) + Object.values(u?.viaDefault ?? {}).reduce((a, b) => a + b, 0);
 
   function signedOut(c: Connection) {
     setProblem(null); setNotice(null);
@@ -130,21 +126,21 @@ export default function Models() {
             <button className="btn ghost icon" title="Dismiss" style={{ width: 22, height: 22 }} onClick={() => setNotice(null)}><X size={12} /></button>
           </div>
         )}
-        {loaded && PROVIDERS.map((p) => {
+        {loaded && providers.map((p) => {
           const mine = connections.filter((c) => c.provider === p.id);
           return (
             <section className="prov" key={p.id}>
               <div className="prov-head">
                 <h2>{p.name}</h2>
                 <div className="prov-actions">
-                  {p.id === "openai" && <button className="btn" onClick={() => setChatgpt({})}>Continue with ChatGPT</button>}
-                  <button className="btn" onClick={() => setDialog({ provider: p.id })}><Plus size={14} /> Add key</button>
+                  {p.signIn && <button className="btn" onClick={() => setChatgpt({})}>Continue with ChatGPT</button>}
+                  <button className="btn" onClick={() => setDialog({ provider: p })}><Plus size={14} /> Add key</button>
                 </div>
               </div>
               {mine.length === 0
                 ? <div className="prov-empty">No keys yet.</div>
                 : mine.map((c) => (
-                    <Row key={c.id} c={c} onEdit={() => setDialog({ provider: p.id, editing: c })} onAgain={() => setChatgpt({ again: c })} onSignOut={() => signedOut(c)} onDelete={() => askDelete(c)}
+                    <Row key={c.id} c={c} onEdit={() => setDialog({ provider: p, editing: c })} onAgain={() => setChatgpt({ again: c })} onSignOut={() => signedOut(c)} onDelete={() => askDelete(c)}
                       onChangeDefault={(patch) => { setProblem(null); void change(c.id, patch).catch((e: Error) => setProblem(e.message)); }} />
                   ))}
             </section>
@@ -164,10 +160,9 @@ export default function Models() {
           {toDelete.type === "oauth"
             ? "This asks OpenAI to end the sign-in, and forgets the account on this device: signing in again adds another Protean to your ChatGPT connected apps. To keep the account, sign out instead. Agents that use it will be told it is gone when they run."
             : "This removes the key from this device. Agents that use it will be told it is gone when they run. It does not revoke the key at the provider."}
-          {usage && usageCount(usage) > 0 && (
+          {usage && usage.agents > 0 && (
             <p className="hint" style={{ color: "#e6c58a" }}>
-              {Object.keys({ ...usage.direct, ...usage.viaDefault }).length} famil{Object.keys({ ...usage.direct, ...usage.viaDefault }).length === 1 ? "y" : "ies"} {Object.keys({ ...usage.direct, ...usage.viaDefault }).length === 1 ? "uses" : "use"}{" "}
-              it (including through the default model): {usageCount(usage)} agent{usageCount(usage) === 1 ? "" : "s"} in total.
+              {usage.families} famil{usage.families === 1 ? "y uses" : "ies use"} it (including through the default model): {usage.agents} agent{usage.agents === 1 ? "" : "s"} in total.
             </p>
           )}
         </ConfirmDialog>

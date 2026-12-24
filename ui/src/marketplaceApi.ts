@@ -1,5 +1,4 @@
 import { api, folderForm, pickable, skippedNote, stream, type OnEvent } from "./api";
-import type { Agent } from "./types/family";
 
 /** What a search result carries. */
 export interface RepoSummary {
@@ -20,7 +19,8 @@ export interface SearchResult {
 
 /** Which expected files a repo has, and its README. Nothing is parsed yet. */
 export interface RepoDetail {
-  has: { familyJson: boolean; license: boolean; prompts: boolean; readme: boolean };
+  checks: { label: string; ok: boolean; blocking: boolean; message: string }[]; // the files a family is expected to have
+  mine: boolean; // the repo is the signed-in GitHub user's
   readme: string | null;
   versions: string[]; // tag names, only when the default branch was asked for
 }
@@ -30,9 +30,6 @@ export interface ImportedFamily {
   importId: string;
   owner: string;
   repo: string;
-  familyVersion: string;
-  agents: Agent;
-  warnings: string[];
 }
 
 export const searchRepos = (q: string, page = 1) =>

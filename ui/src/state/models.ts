@@ -1,15 +1,9 @@
 import { create } from "zustand";
 import * as backend from "../backend";
-import type { ChangeKey, Connection, Effort, NewKey, Provider, Suggestions } from "../backend";
-
-/** The providers Protean can talk to, in the order the screen lists them. */
-export const PROVIDERS: { id: Provider; name: string }[] = [
-  { id: "openai", name: "OpenAI" },
-  { id: "google", name: "Google" },
-  { id: "anthropic", name: "Anthropic" },
-];
+import type { ChangeKey, Connection, Effort, NewKey, ProviderInfo, Suggestions } from "../backend";
 
 interface Models {
+  providers: ProviderInfo[]; // in the order the screen lists them
   connections: Connection[]; // the keys and sign-ins, in the order they were made; never what they hold
   suggestions: Suggestions; // model names, for the forms
   efforts: Effort[];
@@ -28,6 +22,7 @@ interface Models {
 }
 
 export const useModels = create<Models>()((set) => ({
+  providers: [],
   connections: [],
   suggestions: {},
   efforts: [],
@@ -36,8 +31,8 @@ export const useModels = create<Models>()((set) => ({
   error: null,
   load: async () => {
     try {
-      const { connections, models, efforts, defaultEffort } = await backend.listModels();
-      set({ connections, suggestions: models, efforts, defaultEffort, loaded: true, error: null });
+      const { providers, connections, models, efforts, defaultEffort } = await backend.listModels();
+      set({ providers, connections, suggestions: models, efforts, defaultEffort, loaded: true, error: null });
     }
     catch (e) { set({ error: (e as Error).message }); }
   },

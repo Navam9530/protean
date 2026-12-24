@@ -4,6 +4,7 @@ they are listed, read and deleted. Editing one means making a draft copy of it."
 import shutil
 
 from protean import config
+from protean.core import profile
 from protean.core.errors import NOT_FOUND, AppError
 from protean.core.storage import read_json
 from protean.family import published, values
@@ -28,6 +29,7 @@ def cards() -> list[FamilyCard]:
                 **card_fields("family", folder, family, modified),
                 published_family_version=published.version(folder.name),
                 listed=published.listed(folder.name),
+                can_publish=profile.owns(folder.name.split("_")[0]),
             )
         )
     return sorted(out, key=lambda f: f.updated_at, reverse=True)

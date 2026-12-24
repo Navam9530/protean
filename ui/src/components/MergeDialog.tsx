@@ -86,16 +86,16 @@ function Conflict({ c, value, onChange }: { c: AgentConflict; value: AgentResolu
         const custom = typeof p === "object";
         return (
           <div key={f.field} className={`conflict-field${p === undefined ? " todo" : ""}`}>
-            <label>{label(f.field)} <span>click the one to keep</span></label>
+            <label>{label(f.field)} <span>pick one of the three</span></label>
             <div className="conflict-values">
               <Card title="Your version" text={show(f.old)} on={p === "old"} onClick={() => setField(f.field, "old")} />
               <Card title="Imported" text={show(f.new)} on={p === "new"} onClick={() => setField(f.field, "new")} />
+              <button type="button" className={`pick-card own${custom ? " on" : ""}`} aria-pressed={custom} onClick={() => { if (!custom) setField(f.field, { custom: show(f.old) }); }}>
+                <span className="pick-title">Write your own{custom && <Check size={13} />}</span>
+                <span className="hint">{custom ? "Edit your text below." : "Start from your version and change it."}</span>
+              </button>
             </div>
-            {custom ? (
-              <textarea className={`textarea${f.field === "prompt" ? " tall" : ""}`} autoFocus value={p.custom} onChange={(e) => setField(f.field, { custom: e.target.value })} />
-            ) : (
-              <button type="button" className="link" onClick={() => setField(f.field, { custom: show(f.old) })}>Or write your own</button>
-            )}
+            {custom && <textarea className={`textarea${f.field === "prompt" ? " tall" : ""}`} autoFocus value={p.custom} onChange={(e) => setField(f.field, { custom: e.target.value })} />}
           </div>
         );
       })}

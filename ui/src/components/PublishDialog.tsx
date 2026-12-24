@@ -3,8 +3,9 @@ import { AlertTriangle, ExternalLink, ShieldCheck } from "lucide-react";
 import { stream } from "../api";
 import { getFamilyFiles, unpublish, type FamilyFiles } from "../backend";
 import { StageList, useRun } from "./Progress";
+import { useEscape } from "../state/useEscape";
 
-interface Published { url: string; commit: string; tag: string; familyVersion: string }
+interface Published { url: string; tag: string; familyVersion: string }
 type Choice = "keep" | "mit" | "apache-2.0";
 const LICENSE_NAMES = { mit: "MIT", "apache-2.0": "Apache 2.0", other: "a custom license" } as const;
 
@@ -58,11 +59,7 @@ export default function PublishDialog({ name, listed: initiallyListed, onClose }
     getFamilyFiles(name).then((f) => { setFiles(f); setAbout(f.description); setReadme(f.readme); }, (e: Error) => setLoadError(e.message));
   }, [name]);
 
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape" && !run.running) onClose(); };
-    window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [onClose, run.running]);
+  useEscape(onClose, !run.running);
 
   async function publish() {
     if (!files) return;

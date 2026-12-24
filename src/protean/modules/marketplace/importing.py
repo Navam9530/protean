@@ -17,7 +17,7 @@ from protean import config
 from protean.core.errors import AppError
 from protean.core.sse import Event
 from protean.family import ignore
-from protean.family.validation import archive, integrity
+from protean.family.validation import archive
 from protean.family.validation.stream import Checked, validate
 from protean.github import availability, read
 from protean.modules.marketplace.schemas import ImportOut
@@ -69,16 +69,11 @@ async def _validate(folder: Path, owner: str, repo: str) -> AsyncGenerator[Event
     checked = Checked()
     async for event in validate(folder, checked, extras=True):
         yield event
-    family = checked.family
-    assert family is not None  # validate sets it or raises
+    assert checked.family is not None  # validate sets it or raises
     result = ImportOut(
         import_id=folder.name,
         owner=owner,
         repo=repo,
-        family_version=family.family_version,
-        agents=family.agents,
-        prompts=integrity.read_prompts(folder, family),
-        warnings=checked.warnings,
     )
     yield "done", result.model_dump(mode="json", by_alias=True, exclude_none=True)
 
