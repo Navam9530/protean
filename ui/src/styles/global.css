@@ -166,11 +166,6 @@ input, textarea, select { font: inherit; color: var(--text); }
 .ver-box { display: inline-flex; align-items: center; gap: 1px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); padding: 2px 6px; }
 .slug-line { font-size: 12px; color: var(--muted); margin-bottom: 14px; min-height: 18px; }
 .slug-line code { font-family: var(--mono); color: var(--text); }
-.toast { position: fixed; top: 14px; right: 14px; z-index: 300; max-width: 340px; display: flex; align-items: center; gap: 14px; padding: 9px 13px; border-radius: 10px; font-size: 12.5px; line-height: 1.45; border: 1px solid var(--border-strong); border-left: 3px solid var(--accent); animation: toast-in .18s ease-out; }
-.toast.error { border-left-color: var(--danger); }
-.toast-button { flex: none; background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-weight: 500; cursor: pointer; }
-.toast-button:hover { text-decoration: underline; }
-@keyframes toast-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 .notice { font-size: 12px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; margin-bottom: 20px; }
 .notice b { color: var(--text); font-weight: 500; }
 
@@ -566,8 +561,6 @@ body::after { top: 0; left: -1100px; right: 0; bottom: 0; background: url("./sta
 .dialog, .imp, .mp { background: linear-gradient(180deg, rgba(20, 20, 20, .98), rgba(3, 3, 3, .99)); border-color: var(--border-strong); box-shadow: 0 24px 70px rgba(0, 0, 0, .85), inset 0 1px 0 rgba(255, 255, 255, .07); }
 /* No backdrop-filter anywhere (not here, not above): it is recomputed every frame while the sky behind it moves, which is far too slow on a weak GPU. */
 .overlay { background: rgba(0, 0, 0, .82); }
-.toast { background: rgba(12, 12, 12, .96); border-left-color: var(--accent); box-shadow: 0 10px 30px rgba(0, 0, 0, .7), -6px 0 22px -8px rgba(var(--accent-rgb), .45); }
-.toast.error { box-shadow: 0 10px 30px rgba(0, 0, 0, .7), -6px 0 22px -8px rgba(255, 107, 107, .5); }
 .imp-dock { background: rgba(22, 22, 22, .95); }
 
 /* instruments: faint scanlines under, corner brackets over, on the panels, dialogs and drawers */

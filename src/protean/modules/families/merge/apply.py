@@ -4,8 +4,7 @@ what clashes, is worked out in `plan.py`."""
 import shutil
 
 from protean.core.errors import INTERNAL, UNRESOLVED, AppError
-from protean.core.storage import read_json
-from protean.family import ignore, prompt_sections
+from protean.family import ignore
 from protean.family.validation import safety
 from protean.modules.families import drafts as store
 from protean.modules.families.merge.plan import hook_warnings, name_clashes, plan
@@ -48,14 +47,7 @@ def merge(name: str, request: MergeRequest) -> FamilyOut:
         raise AppError(500, INTERNAL, f"Could not copy the files: {reason}.") from exc
     # family.json and the prompts go last: if copying failed above, the draft still lists nothing
     # new (the copied folders would only be unlisted leftovers).
-    rewritten = prompt_sections.refresh(
-        m.draft_dir,
-        read_json(m.draft_dir / "family.json") or {},
-        m.family,
-        m.prompts,
-    )
-    m.prompts.update(rewritten)
     store.write_files(m.draft_dir, DraftDoc(family=m.family, prompts=m.prompts))
     store.make_settings(name)  # the agents that were added
     shutil.rmtree(m.import_dir, ignore_errors=True)  # used up
-    return store.read(name).model_copy(update={"rewritten": list(rewritten)})
+    return store.read(name)

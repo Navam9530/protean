@@ -7,7 +7,6 @@ import FamilyCreation from "./screens/FamilyCreation/FamilyCreation";
 import Sidebar from "./components/Sidebar";
 import Onboarding from "./components/Onboarding";
 import MarketplaceDrawer from "./components/MarketplaceDrawer";
-import Toast from "./components/Toast";
 import { useMarketplace } from "./state/marketplace";
 import { useView } from "./state/view";
 
@@ -34,7 +33,6 @@ export default function App() {
       <main className="main">{editing ? <FamilyCreation /> : tab === "models" ? <Models /> : <Families />}</main>
       {marketplaceOpen && <MarketplaceDrawer />}
       {showAuth && <Onboarding />}
-      <Toast />
     </div>
   );
 }

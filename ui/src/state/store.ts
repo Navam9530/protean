@@ -4,7 +4,6 @@ import * as backend from "../backend";
 import type { AgentInfo, Bump, ConnectionChoice, FamilyOut, DraftSummary, Editor, FamilySummary, SignIns, SignInStatus, Suggestions } from "../backend";
 import type { Agent, AgentSettings, Family } from "../types/family";
 import type { Issue } from "../types/issue";
-import { useToast } from "./toast";
 import { ID } from "./useIdField";
 import { useTools } from "./tools";
 import { findAgent, inSubtree, layout, uniqueId, newAgent, walk } from "./tree";
@@ -70,8 +69,6 @@ interface State {
   setSignIn: (agentId: string, mcpId: string, status: SignInStatus) => void;
   addChild: (parentId: string) => void;
   updateAgent: (id: string, p: Partial<Agent>) => void;
-  /** Have the backend write an agent's prompt blocks again: a skill folder was uploaded anew. */
-  rebuildPrompts: (agentId: string) => void;
   /** Change this device's settings of an agent; a field given as undefined goes back to its default. */
   setRuntime: (id: string, patch: AgentSettings) => void;
   renameAgentId: (id: string, newId: string) => boolean;
@@ -91,13 +88,6 @@ let future: Family[] = [];
 let lastKey = "";
 let lastAt = 0;
 let focusCount = 0;
-const stale = new Set<string>(); // agents whose prompt blocks the next autosave is to write again
-
-const told = (names: string[]) =>
-  names.length === 1 ? `Updated the prompt of “${names[0]}”`
-  : names.length <= 3 ? `Updated the prompts of ${names.map((n) => `“${n}”`).join(", ")}`
-  : `Updated the prompts of ${names.length} agents`;
-
 export const useStore = create<State>()((set, get) => {
   const fail = (e: unknown) => set({ listError: (e as Error).message });
 
@@ -135,22 +125,6 @@ export const useStore = create<State>()((set, get) => {
     changed(d, key === undefined);
   }
 
-  /** Say that the backend wrote prompts, with a button to the first one (parents come first). */
-  function tellPrompts(ids: string[]) {
-    const draft = get().draft;
-    if (!draft || ids.length === 0) return;
-    const names = ids.map((id) => findAgent(draft.agents, id)?.name.trim() || id);
-    useToast.getState().show(told(names), "info", {
-      label: "Show",
-      run: () => {
-        const now = get().draft;
-        if (now?.name !== draft.name || !findAgent(now.agents, ids[0])) return; // another family is open now, or the agent is gone
-        get().select(ids[0]);
-        get().setFocus({ severity: "warning", message: "", kind: "agent", agentId: ids[0], field: "prompt" }); // after select(), which clears the focus
-      },
-    });
-  }
-
   /** Move to the previous (undo) or next (redo) draft in the history. */
   function travel(from: Family[], to: Family[]) {
     const s = get();
@@ -173,41 +147,20 @@ export const useStore = create<State>()((set, get) => {
 
   async function send() {
     set({ autosave: "saving" });
-    let asked: string[] = [];
     try {
       await materialize();
       const { draft, baseUpdatedAt } = get();
       if (!draft) return;
-      asked = [...stale];
-      stale.clear();
-      const { updatedAt, issues, agents, signIn: signIns, prompts } = await backend.putDraft(draft.name, draft, baseUpdatedAt, onDisk, asked);
+      const { updatedAt, issues, agents, signIn: signIns } = await backend.putDraft(draft.name, draft, baseUpdatedAt, onDisk);
       onDisk = draft;
-      const untouched = get().draft === draft; // else edited meanwhile: the next send follows
-      set({ baseUpdatedAt: updatedAt, issues, info: agents, signIns, ...(untouched ? { dirty: false, autosave: "saved", autosaveError: null } : { autosave: "idle" }) });
-      takePrompts(draft, prompts);
+      set((s) => s.draft === draft
+        ? { baseUpdatedAt: updatedAt, issues, info: agents, signIns, dirty: false, autosave: "saved", autosaveError: null }
+        : { baseUpdatedAt: updatedAt, issues, info: agents, signIns, autosave: "idle" }); // edited meanwhile: the next send follows
       keepColors(agents);
     } catch (e) {
-      asked.forEach((id) => stale.add(id));
       const conflict = e instanceof ApiError && e.code === "conflict";
       set({ autosave: conflict ? "conflict" : "error", autosaveError: (e as Error).message });
     }
-  }
-
-  /** Put the prompts the backend rewrote into the draft. Not an edit of the person's: no undo step,
-   * nothing to send. One typed in while the save was on its way keeps the person's text, and its
-   * blocks are asked for again. */
-  function takePrompts(sent: Family, prompts: Record<string, string>) {
-    const d = get().draft;
-    if (!d || d.name !== sent.name || Object.keys(prompts).length === 0) return;
-    const next = clone(d);
-    const written: string[] = [];
-    walk(next.agents, (a) => {
-      if (!(a.id in prompts)) return;
-      if (a.prompt !== findAgent(sent.agents, a.id)?.prompt) stale.add(a.id);
-      else { a.prompt = prompts[a.id]; written.push(a.id); }
-    });
-    set({ draft: next });
-    tellPrompts(written);
   }
 
   /** A new agent's colour is chosen by the backend: keep it on the agent, so that a new id does not
@@ -226,7 +179,6 @@ export const useStore = create<State>()((set, get) => {
   /** A draft from the backend has an `updatedAt`; a saved family opened for viewing has none yet. */
   async function show(out: FamilyOut, keepHistory = false) {
     clearTimeout(timer);
-    stale.clear();
     if (!keepHistory) { forget(); useTools.getState().forget(); } // another draft: the tool lists were of the one before
     onDisk = backend.toFamily(out);
     set({ draft: onDisk, materialized: out.updatedAt != null, baseUpdatedAt: out.updatedAt, dirty: false, autosave: "saved", autosaveError: null, selectedId: null, issues: out.issues ?? [], focus: null, info: out.agents, editor: out.editor, signIns: out.signIn, connections: out.connections, suggestions: out.models, defaultBump: out.defaultBump ?? null });
@@ -267,7 +219,6 @@ export const useStore = create<State>()((set, get) => {
       const before = get().draft;
       if (before) { remember({ draft: before }, undefined); set({ canUndo: true, canRedo: false }); }
       await show(out, true);
-      tellPrompts(out.rewritten ?? []);
     },
     undo: () => travel(past, future),
     redo: () => travel(future, past),
@@ -326,14 +277,7 @@ export const useStore = create<State>()((set, get) => {
       });
       if (newId) set({ selectedId: newId, focus: null });
     },
-    // a change of the skills is not typing: it is saved at once, so the prompt follows
-    updateAgent: (id, p) => edit((root) => { const a = findAgent(root, id); if (a) Object.assign(a, p); }, "skills" in p ? undefined : `${id}:${Object.keys(p).join(",")}`),
-    rebuildPrompts: (agentId) => {
-      const d = get().draft;
-      if (!d) return;
-      stale.add(agentId);
-      changed(clone(d), true);
-    },
+    updateAgent: (id, p) => edit((root) => { const a = findAgent(root, id); if (a) Object.assign(a, p); }, `${id}:${Object.keys(p).join(",")}`),
     setRuntime: (id, patch) => edit((root) => { const a = findAgent(root, id); if (a) a.runtime = { ...a.runtime, ...patch }; }),
     renameAgentId: (id, newId) => {
       const root = get().draft?.agents;

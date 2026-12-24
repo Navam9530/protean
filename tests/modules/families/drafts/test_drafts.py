@@ -549,3 +549,13 @@ def test_a_new_family_does_not_inherit_old_values(client, home) -> None:
     client.post("/api/drafts", json={"kind": "blank", "repo": "my-crew"})
     assert not (home / "keys" / "drafts" / "me_my-crew").exists()
     assert not (home / "keys" / "families" / "me_my-crew").exists()
+
+
+def test_an_optional_key_with_nothing_in_it_is_not_stored(client, home) -> None:
+    client.post("/api/drafts", json={"kind": "blank", "repo": "my-crew"})
+    body = client.get("/api/families/me_my-crew").json()
+    body["family"]["agents"].update({"mcps": [], "skills": [], "sub-agents": []})
+    doc = {"family": body["family"], "prompts": body["prompts"]}
+    assert client.put("/api/drafts/me_my-crew", json=doc).status_code == 200
+    stored = json.loads((home / "drafts" / "me_my-crew" / "family.json").read_text())
+    assert not {"mcps", "skills", "sub-agents"} & set(stored["agents"])

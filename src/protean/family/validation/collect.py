@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from protean.core.patterns import ID_PATTERN
-from protean.family import issue, prompt_sections, values
+from protean.family import issue, values
 from protean.family.folder import agent_dicts
 from protean.family.issue import Issue
 from protean.family.schemas import Family
@@ -120,9 +120,7 @@ def prompt_issues(family: dict, prompts: dict[str, str]) -> list[Issue]:
     found: list[Issue] = []
     for agent in agent_dicts(family):
         agent_id = agent.get("id") if isinstance(agent.get("id"), str) else None
-        # The blocks Protean writes (sub-agents, tools, skills) are not instructions.
-        own = prompt_sections.without_blocks(prompts.get(agent_id or "") or "")
-        if not own.strip():
+        if not (prompts.get(agent_id or "") or "").strip():
             found.append(
                 Issue(
                     severity="error",

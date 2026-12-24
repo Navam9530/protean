@@ -9,8 +9,8 @@ from protean import config
 from protean.core import profile
 from protean.core.errors import ALREADY_EXISTS, CONFLICT, NOT_FOUND, AppError
 from protean.core.storage import read_json, write_json_atomic, write_text_atomic
-from protean.family import prompt_sections, values
 from protean.family import settings as settings_store
+from protean.family import values
 from protean.family.folder import (
     agent_ids,
     build_folder,
@@ -171,15 +171,6 @@ def write(name: str, doc: DraftEdit) -> Saved:
         )
     doc.family = compact(doc.family)
     safety.check_draft(folder, doc.family, doc.prompts)
-    rewritten = prompt_sections.refresh(
-        folder,
-        read_json(folder / "family.json") or {},
-        doc.family,
-        doc.prompts,
-        saved=read_prompts(folder),
-        rebuild=doc.rebuild_prompts,
-    )
-    doc.prompts.update(rewritten)
     write_files(folder, doc)
     make_settings(name, doc.settings)
     if doc.moves:
@@ -196,7 +187,6 @@ def write(name: str, doc: DraftEdit) -> Saved:
         issues=family_issues.of("draft", name),
         agents=editor.runtime("draft", name, doc.family)["agents"],
         sign_in=oauth.statuses("draft", name, doc.family),
-        prompts=rewritten,
     )
 
 

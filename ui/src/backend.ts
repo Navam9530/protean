@@ -70,7 +70,6 @@ export interface FamilyOut {
   settings: Record<string, SentSettings>; agents: Record<string, AgentInfo>; editor: Editor;
   connections: ConnectionChoice[]; models: Suggestions; signIn: SignIns;
   defaultBump?: Bump | null; // drafts only; null: a first save keeps its version
-  rewritten?: string[]; // after a merge: the agents whose prompt blocks were written again
 }
 type DraftSource =
   | { kind: "blank"; repo: string }
@@ -90,12 +89,9 @@ export const createDraft = (source: DraftSource) => api<FamilyOut>("/drafts", "P
 export const getFamily = (name: string) => api<FamilyOut>(`/families/${name}`);
 export const discardImport = (importId: string) => api<null>(`/imports/${importId}`, "DELETE").catch(() => null);
 
-/** An autosave answers with the draft's new `updatedAt`, what is wrong, or worth fixing, in it now,
- * and the prompts whose blocks the backend wrote again. `rebuildPrompts`: agents whose blocks to
- * write whatever they hold. */
-export const putDraft = (name: string, f: Family, baseUpdatedAt: number | null, saved: Family | null, rebuildPrompts: string[]) =>
-  api<{ updatedAt: number; issues: Issue[]; agents: Record<string, AgentInfo>; signIn: SignIns; prompts: Record<string, string> }>(
-    `/drafts/${name}`, "PUT", { ...toDoc(f), baseUpdatedAt, moves: saved ? movesBetween(saved, f) : [], rebuildPrompts });
+/** An autosave answers with the draft's new `updatedAt` and what is wrong, or worth fixing, in it now. */
+export const putDraft = (name: string, f: Family, baseUpdatedAt: number | null, saved: Family | null) =>
+  api<{ updatedAt: number; issues: Issue[]; agents: Record<string, AgentInfo>; signIn: SignIns }>(`/drafts/${name}`, "PUT", { ...toDoc(f), baseUpdatedAt, moves: saved ? movesBetween(saved, f) : [] });
 
 /** The values of one MCP server, skill or hook: the only way to read them, one entry at a time. A draft
  * is asked where it exists (`materialized`), else the saved family. */

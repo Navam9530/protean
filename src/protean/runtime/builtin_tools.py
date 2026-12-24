@@ -1,6 +1,5 @@
 """The definitions of Protean's own tools, as a model is given them: the seven for working with
-sub-agents (an agent that has sub-agents has all of them) and Bash. Their names and one-line
-summaries are also written into the prompts (family/prompt_sections.py)."""
+sub-agents (an agent that has sub-agents has all of them) and Bash."""
 
 from typing import Any
 

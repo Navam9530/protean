@@ -31,7 +31,7 @@ const tabOf = (i: Issue): Tab =>
 const ofServer = (i: Issue) => i.kind === "mcp" || i.field === "timeout";
 
 export default function AgentPanel() {
-  const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft, setIssues, rebuildPrompts } = useStore();
+  const { draft, selectedId, select, updateAgent, renameAgentId, deleteAgent, ensureDraft, setIssues } = useStore();
   const issues = useStore((s) => s.issues);
   const focus = useStore((s) => s.focus);
   const [skillError, setSkillError] = useState<string | null>(null);
@@ -73,7 +73,7 @@ export default function AgentPanel() {
       const out = await uploadItem(draft.name, agent!.id, "skills", id, files);
       setSkillNote(skippedNote(out.skipped) || null);
       if (!agent!.skills.some((s) => s.id === id)) set({ skills: [...agent!.skills, { id, key: crypto.randomUUID() }] });
-      else { setIssues(out.issues); rebuildPrompts(agent!.id); } // the same folder again: its issues, and its front matter, may have changed
+      else setIssues(out.issues); // the same folder again: family.json does not change, but its issues may have
     } catch (e) { setSkillError((e as Error).message); }
     setUploading(false);
   }
@@ -156,7 +156,7 @@ export default function AgentPanel() {
             {promptTab === "main" && (
             <div className={`field ${mark(at("prompt"))}`}>
               <label>Main prompt <Req />
-                <InfoTip text={`The agent's instructions. It is saved as prompts/${agent.id}.md in the family. Protean also writes the <sub_agents>, <agent_tools> and <skills> blocks here, listing what this agent can call and use, and writes a block again when its sub-agents or skills change. You can edit them; writing a block again replaces your edits to it.`} />
+                <InfoTip text={`The agent's instructions. It is saved as prompts/${agent.id}.md in the family.`} />
               </label>
               <AutoTextarea className={`textarea mono prompt ${mark(at("prompt"))}`} placeholder="You are…" value={agent.prompt ?? ""} onChange={(e) => set({ prompt: e.target.value })} />
               <Issues list={at("prompt")} />

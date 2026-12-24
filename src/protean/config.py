@@ -57,9 +57,6 @@ MAX_FILES = 500
 # files. Dependencies and caches are installed on the user's machine, never shipped.
 IGNORED_NAMES = (".git", "node_modules", "__pycache__", ".venv", ".DS_Store")
 MAX_README_CHARS = 200_000
-SKILL_MD_READ_BYTES = (
-    64_000  # how much of a SKILL.md is read for its front matter and first line
-)
 DRAFT_DISK_FACTOR = 2  # a draft may hold removed items up to this many times the limits
 
 # Readiness: starting a family's MCP servers and reading its hook commands before a save. The numbers
