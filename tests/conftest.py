@@ -20,18 +20,19 @@ from protean import config
 from protean.app import create_app
 from protean.core import profile
 from protean.github import tokens as github_tokens
-from protean.providers import catalogue, token_count
+from protean.providers import catalogue, clients
 
 
 @pytest.fixture(autouse=True)
-def no_token_counting(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A save asks the model's provider how large the tool definitions are: in tests nothing may
-    leave the machine, so the provider cannot be reached and the size is estimated."""
+def no_provider_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing may leave the machine in tests: a model provider cannot be reached (so a save
+    estimates the size of tool definitions). Tests of the providers answer for them instead."""
 
-    async def unreachable(*_) -> dict:
+    def refuse(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ConnectError("no network in tests")
 
-    monkeypatch.setattr(token_count, "_ask", unreachable)
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(refuse))
+    monkeypatch.setattr(clients, "http", lambda: client)
 
 
 @pytest.fixture

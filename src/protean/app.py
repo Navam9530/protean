@@ -25,6 +25,7 @@ from protean.modules.items.router import router as items_router
 from protean.modules.marketplace.router import router as marketplace_router
 from protean.modules.models.router import router as models_router
 from protean.modules.publish.router import router as publish_router
+from protean.providers import clients
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
         ).start()
     yield
     await network.close()
+    await clients.close()
 
 
 def create_app() -> FastAPI:

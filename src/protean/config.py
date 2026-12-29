@@ -91,6 +91,18 @@ OPENAI_REVOKE_TIMEOUT = (
     5  # seconds signing out waits for OpenAI to end the sign-in, before it gives up
 )
 
+# Asking a model (providers/). Each try is kept in the chat; the SDKs do not retry by themselves.
+MODEL_TRIES = 5
+RETRY_DELAY = 1.0  # seconds before the second try, doubled for each one after
+MAX_RETRY_DELAY = 30.0
+MAX_RETRY_WAIT = 300  # seconds: a provider that asks for longer is not waited for
+MODEL_CONNECT_TIMEOUT = 10.0
+MODEL_READ_TIMEOUT = 600  # seconds a reply may stay silent
+UNKNOWN_MODEL_OUTPUT = (
+    32_000  # max_tokens for a Claude model the catalogue does not list
+)
+TOOL_OUTPUT_CHARS = 30_000  # of one tool result a model is sent: its head and its tail
+
 # What a new thing is until the person changes it: the editor copies these, it has none of its own.
 ROOT_AGENT = {
     "id": "root",

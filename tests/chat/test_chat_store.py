@@ -98,14 +98,28 @@ def test_a_request_reads_from_the_last_summary_and_skips_compactions(db) -> None
     store.append(db, "root", 3, CompactStartData(reason="threshold"))
     store.append(db, "root", 3, said("summarize"))
     store.append(db, "root", 3, replied("the summary"))
-    store.append(db, "root", 3, CompactEndData(text="the summary", keep_from=kept.seq))
+    end = store.append(
+        db, "root", 3, CompactEndData(text="the summary", keep_from=kept.seq)
+    )
     store.append(db, "root", 3, SnapshotData(hash="h"))
     store.append(db, "root", 3, HookStartData(run="h-1", event="turnStart", hook="log"))
     store.append(db, "root", 3, said("new"))
 
-    summary, entries = store.context(db, "root")
-    assert summary == "the summary"
-    assert texts(entries) == ["kept", "answer", "new"]
+    context = store.context(db, "root")
+    assert context.summary == "the summary" and context.compacted == end.seq
+    assert texts(context.entries) == ["kept", "answer", "new"]
+
+
+def test_a_later_snapshot_says_from_where_the_prompt_or_tools_changed(db) -> None:
+    store.append(db, "root", 1, SnapshotData(hash="first"))
+    store.append(db, "root", 1, said("one"))
+    assert store.context(db, "root").changed == 0  # what it started with is no change
+    store.append(db, "root", 1, replied("answer"))
+    store.add_agent(db, "other", "lead", "root", forked_from="root", forked_seq=3)
+    assert store.context(db, "other").changed == 0
+    later = store.append(db, "other", 2, SnapshotData(hash="second"))
+    assert store.context(db, "other").changed == later.seq
+    assert store.context(db, "root").changed == 0
 
 
 def test_a_compaction_that_kept_nothing_sends_only_what_came_after(db) -> None:
@@ -114,8 +128,8 @@ def test_a_compaction_that_kept_nothing_sends_only_what_came_after(db) -> None:
     store.append(db, "root", 2, CompactEndData(text="all of it", keep_from=None))
     store.append(db, "root", 2, said("new"))
 
-    summary, entries = store.context(db, "root")
-    assert summary == "all of it" and texts(entries) == ["new"]
+    context = store.context(db, "root")
+    assert context.summary == "all of it" and texts(context.entries) == ["new"]
 
 
 def test_a_stopped_compaction_changes_nothing(db) -> None:
@@ -125,8 +139,9 @@ def test_a_stopped_compaction_changes_nothing(db) -> None:
     store.append(db, "root", 2, CompactEndData())
     store.append(db, "root", 2, said("second"))
 
-    summary, entries = store.context(db, "root")
-    assert summary is None and texts(entries) == ["first", "second"]
+    context = store.context(db, "root")
+    assert context.summary is None and context.compacted == 0
+    assert texts(context.entries) == ["first", "second"]
 
 
 def test_a_prompt_and_tools_are_kept_once_and_the_latest_of_each_is_in_use(db) -> None:

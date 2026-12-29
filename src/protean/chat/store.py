@@ -81,6 +81,14 @@ class Entry:
     created: int
 
 
+@dataclass(frozen=True)
+class Context:
+    summary: str | None
+    entries: list[Entry]
+    compacted: int = 0  # the seq of the summary's `compact_end`, 0 with no summary
+    changed: int = 0  # the seq from which another system prompt or tools are sent, 0 if never changed
+
+
 def now_ms() -> int:
     return time.time_ns() // 1_000_000
 
@@ -166,11 +174,11 @@ def page(
     return [_entry(row) for row in reversed(rows)]
 
 
-def context(db: sqlite3.Connection, agent: str) -> tuple[str | None, list[Entry]]:
+def context(db: sqlite3.Connection, agent: str) -> Context:
     """What a request for `agent` is built from: the latest summary, if it was compacted, and the
     entries from its `keepFrom` on, without the compactions themselves (what lies between a
     `compact_start` and its `compact_end`) and without what is only for the screen."""
-    summary, keep_from = None, 0
+    summary, keep_from, compacted = None, 0, 0
     where, args = _history(db, agent)
     ends = db.execute(
         f"SELECT * FROM entries WHERE {where} AND type = 'compact_end' ORDER BY seq DESC",
@@ -180,10 +188,8 @@ def context(db: sqlite3.Connection, agent: str) -> tuple[str | None, list[Entry]
         end = _entry(row).data
         if end is not None and end.text is not None:
             # with no keepFrom, nothing was kept: only what came after the compaction
-            summary, keep_from = (
-                end.text,
-                row["seq"] if end.keep_from is None else end.keep_from,
-            )
+            summary, compacted = end.text, row["seq"]
+            keep_from = row["seq"] if end.keep_from is None else end.keep_from
             break
     rows = db.execute(
         f"SELECT * FROM entries WHERE {where} AND seq >= ? ORDER BY seq",
@@ -205,11 +211,18 @@ def context(db: sqlite3.Connection, agent: str) -> tuple[str | None, list[Entry]
                 if r["agent"] == row["agent"] and first <= r["seq"] <= row["seq"]
             )
     unsent = {"event", "snapshot", "compact_start", "compact_end"}
-    return summary, [
+    entries = [
         _entry(row)
         for row in rows
         if row["seq"] not in closed and row["type"] not in unsent
     ]
+    # an agent's first snapshot is what it started with; each one after it changed something
+    snapshots = db.execute(
+        f"SELECT seq FROM entries WHERE {where} AND type = 'snapshot' ORDER BY seq",
+        args,
+    ).fetchall()
+    changed = snapshots[-1]["seq"] if len(snapshots) > 1 else 0
+    return Context(summary, entries, compacted, changed)
 
 
 def _lineage(db: sqlite3.Connection, name: str) -> list[tuple[str, int | None]]:

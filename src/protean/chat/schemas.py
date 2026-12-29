@@ -46,6 +46,9 @@ class ToolCallBlock(CamelModel):
     call_id: str
     name: str
     args: dict[str, Any] = Field(default_factory=dict)
+    invalid_args: str | None = (
+        None  # the arguments as they came, when they are not a JSON object: nothing can run
+    )
     native: Native | None = None
 
 

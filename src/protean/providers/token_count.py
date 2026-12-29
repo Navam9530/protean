@@ -12,39 +12,48 @@ from typing import Any
 
 import httpx2
 
+from protean.providers import clients
 from protean.providers.schemas import NAMES, ApiKey, Connection
 
 log = logging.getLogger(__name__)
 
 CHARS_PER_TOKEN = 3.5  # for the estimate: on the high side, as a limit should be
+TIMEOUT = 20
+
+
+class _Refused(Exception):
+    """An SDK's call failed, with the provider's status if it answered."""
+
+    def __init__(self, exc: Exception) -> None:
+        super().__init__(type(exc).__name__)
+        self.status: int | None = getattr(exc, "status_code", None)
 
 
 def estimate(tools: list[dict]) -> int:
     return round(len(json.dumps(tools, separators=(",", ":"))) / CHARS_PER_TOKEN)
 
 
-async def _ask(url: str, headers: dict[str, str], body: dict[str, Any]) -> dict:
-    # its own client, which follows no redirect: the key goes to this address and no other
-    async with httpx2.AsyncClient(timeout=20) as client:
-        response = await client.post(url, headers=headers, json=body)
-        response.raise_for_status()
-        return response.json()
-
-
 async def _anthropic(key: str, model: str, tools: list[dict]) -> int:
-    url = "https://api.anthropic.com/v1/messages/count_tokens"
-    headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
-    body = {"model": model, "messages": [{"role": "user", "content": "x"}]}
-    without = await _ask(url, headers, body)
-    with_tools = await _ask(url, headers, {**body, "tools": tools})
-    return int(with_tools["input_tokens"]) - int(without["input_tokens"])
+    from anthropic import AnthropicError
+
+    client = clients.anthropic(key, timeout=TIMEOUT)
+    messages: Any = [{"role": "user", "content": "x"}]
+    declared: Any = tools
+    try:
+        without = await client.messages.count_tokens(model=model, messages=messages)
+        with_tools = await client.messages.count_tokens(
+            model=model, messages=messages, tools=declared
+        )
+    except AnthropicError as exc:
+        raise _Refused(exc) from None
+    return with_tools.input_tokens - without.input_tokens
 
 
 async def _openai(key: str, model: str, tools: list[dict]) -> int:
-    url = "https://api.openai.com/v1/responses/input_tokens"
-    headers = {"Authorization": f"Bearer {key}"}
-    body = {"model": model, "input": "x"}
-    functions = [
+    from openai import OpenAIError
+
+    client = clients.openai(key, timeout=TIMEOUT)
+    functions: Any = [
         {
             "type": "function",
             "name": t["name"],
@@ -54,13 +63,27 @@ async def _openai(key: str, model: str, tools: list[dict]) -> int:
         }
         for t in tools
     ]
-    without = await _ask(url, headers, body)
-    with_tools = await _ask(url, headers, {**body, "tools": functions})
-    return int(with_tools["input_tokens"]) - int(without["input_tokens"])
+    try:
+        without = await client.responses.input_tokens.count(model=model, input="x")
+        with_tools = await client.responses.input_tokens.count(
+            model=model, input="x", tools=functions
+        )
+    except OpenAIError as exc:
+        raise _Refused(exc) from None
+    return with_tools.input_tokens - without.input_tokens
+
+
+async def _ask(url: str, headers: dict[str, str], body: dict[str, Any]) -> dict:
+    response = await clients.http().post(
+        url, headers=headers, json=body, timeout=TIMEOUT
+    )
+    response.raise_for_status()
+    return response.json()
 
 
 async def _google(key: str, model: str, tools: list[dict]) -> int:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:countTokens"
+    # asked without the SDK, which cannot count tool definitions outside Google Cloud
+    url = f"{clients.GOOGLE_URL}v1beta/models/{model}:countTokens"
     headers = {"x-goog-api-key": key}
     request = {
         "model": f"models/{model}",
@@ -103,7 +126,13 @@ async def count_tools(
         return estimate(tools), "an OpenAI-compatible service cannot count them"
     try:
         return await _COUNT[connection.provider](credential.key, model, tools), None
-    except httpx2.HTTPStatusError as exc:  # the status only: a body can say anything
+    except _Refused as exc:  # the status only: a body can say anything
+        why = (
+            f"{name} answered {exc.status}"
+            if exc.status
+            else f"{name} could not be reached"
+        )
+    except httpx2.HTTPStatusError as exc:
         why = f"{name} answered {exc.response.status_code}"
     except httpx2.HTTPError:
         why = f"{name} could not be reached"

@@ -14,7 +14,7 @@ TOOLS = [{"name": "bash", "description": "Run it.", "input_schema": {"type": "ob
 
 
 @pytest.fixture(autouse=True)
-def no_token_counting() -> None:
+def no_provider_calls() -> None:
     """These tests answer for the providers themselves."""
 
 
