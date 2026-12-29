@@ -109,9 +109,15 @@ def test_a_harness_server_without_a_command_is_pinned_to_it_and_needs_no_folder(
     )
 
 
-def test_an_http_server_without_a_url_is_pinned_to_the_url(client, draft) -> None:
+def test_a_server_protean_runs_takes_no_url(client, draft) -> None:
     draft["family"]["agents"]["mcps"] = [
-        {"id": "docs", "managedBy": "harness", "transport": "http", "command": "node"}
+        {
+            "id": "docs",
+            "managedBy": "harness",
+            "transport": "http",
+            "command": "node",
+            "url": "http://x",
+        }
     ]
     assert [
         i["field"] for i in of(put(client, draft), itemId="docs", severity="error")
@@ -172,7 +178,7 @@ def test_an_external_server_cannot_have_a_cwd(client, draft) -> None:
     ]
     flagged = of(put(client, draft), kind="mcp", itemId="docs", field="cwd")
     assert [i["message"] for i in flagged] == [
-        "external MCP servers cannot set transport, command, args, cwd or serverEnv"
+        "external MCP servers cannot set transport, command, args, cwd, port, path, scope or serverEnv"
     ]
 
 

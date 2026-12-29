@@ -391,7 +391,7 @@ def test_a_server_protean_starts_is_started_for_the_sign_in_and_stopped_after(
             "transport": "http",
             "command": sys.executable,
             "args": [str(SERVER), str(mcp_port), str(auth_port)],
-            "url": f"http://127.0.0.1:{mcp_port}/mcp",
+            "port": mcp_port,
         }
     )
     t = target(server)

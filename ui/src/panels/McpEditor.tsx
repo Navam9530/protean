@@ -9,7 +9,7 @@ import { folderId, NO_FOLDER_ID } from "../state/family";
 import { mark, ofField, ofItem, worst } from "../state/issues";
 import { RUNTIME_INFO } from "../backend";
 import { useDraft } from "../state/useDraft";
-import type { McpEntry } from "../types/family";
+import type { McpEntry, McpScope } from "../types/family";
 import type { Issue } from "../types/issue";
 import FolderButton from "../components/FolderButton";
 import InfoTip from "../components/InfoTip";
@@ -22,7 +22,11 @@ import TagInput from "./TagInput";
 import ToolList from "./ToolList";
 
 /** The fields the form shows one by one; an issue about anything else is about the server as a whole. */
-const FIELDS = ["id", "transport", "command", "args", "url", "clientHeaders", "serverEnv", "disabledTools", "toolAliases", "cwd", "oauth", "headersHelper"];
+const FIELDS = ["id", "transport", "command", "args", "scope", "url", "port", "path", "clientHeaders", "serverEnv", "disabledTools", "toolAliases", "cwd", "oauth", "headersHelper"];
+
+const SCOPES: { id: McpScope; name: string }[] = [{ id: "instance", name: "Instance" }, { id: "chat", name: "Chat" }, { id: "all", name: "All chats" }];
+const FIXED_PORT = "A fixed port can run only one copy. Clear the port to choose.";
+const PORT_TIP = "Leave it empty and Protean picks a free port, then starts the server with --port <number> after its arguments. If your server takes it under another name, add the environment variable port with that name as its value, such as my_port. With a port set, Protean adds nothing, and one copy serves all chats.";
 
 /** One MCP server. Its form is in three parts: how Protean runs the server (harness-managed only),
  * how a client connects to it, and which of its tools the agent may use. `issues` are the backend's
@@ -62,20 +66,25 @@ function McpCard({ draft, agentId, mcp, others, startOpen, issues, onChange, onR
   }
   const external = mcp.managedBy === "external";
   const stdio = !external && mcp.transport === "stdio";
+  // fields this kind of server has no control for: an issue about one is listed at the top of the card
+  const hidden = external ? ["transport", "command", "args", "scope", "port", "path", "serverEnv", "cwd"]
+    : ["url", ...(stdio ? ["port", "path", "clientHeaders", "oauth", "headersHelper"] : [])];
 
   const setManaged = (m: "harness" | "external") => {
     if (m === mcp.managedBy) return; // switching rewrites the server: not for the one that is on
     if (m === "external") {
       onChange({ id: mcp.id, key: mcp.key, clientHeaderOrigin: mcp.clientHeaderOrigin, managedBy: "external", timeout: mcp.timeout, url: mcp.url ?? "", clientHeaders: mcp.clientHeaders ?? [], clientHeaderValues: mcp.clientHeaderValues ?? {}, clientHeaderStored: mcp.clientHeaderStored, disabledTools: mcp.disabledTools, toolAliases: mcp.toolAliases });
     } else {
-      onChange({ ...mcp, managedBy: "harness", transport: editor.newHarnessMcp.transport, command: mcp.command ?? editor.newHarnessMcp.command, url: mcp.url ?? "", clientHeaders: mcp.clientHeaders ?? [], clientHeaderValues: mcp.clientHeaderValues ?? {}, serverEnv: [], serverEnvValues: {}, serverEnvStored: [], serverEnvOrigin: {} });
+      const next: McpEntry = { ...mcp, managedBy: "harness", transport: editor.newHarnessMcp.transport, command: mcp.command ?? editor.newHarnessMcp.command, clientHeaders: mcp.clientHeaders ?? [], clientHeaderValues: mcp.clientHeaderValues ?? {}, serverEnv: [], serverEnvValues: {}, serverEnvStored: [], serverEnvOrigin: {} };
+      delete next.url; // a server Protean runs has a port and a path instead
+      onChange(next);
     }
   };
   const setTransport = (t: "http" | "stdio") => {
     if (t === mcp.transport) return;
     const next: McpEntry = { ...mcp, transport: t };
-    if (t === "stdio") { delete next.url; delete next.clientHeaders; delete next.clientHeaderValues; delete next.clientHeaderStored; delete next.clientHeaderOrigin; }
-    else { next.url = next.url ?? ""; next.clientHeaders = next.clientHeaders ?? []; next.clientHeaderValues = next.clientHeaderValues ?? {}; }
+    if (t === "stdio") { delete next.port; delete next.path; delete next.clientHeaders; delete next.clientHeaderValues; delete next.clientHeaderStored; delete next.clientHeaderOrigin; }
+    else { next.clientHeaders = next.clientHeaders ?? []; next.clientHeaderValues = next.clientHeaderValues ?? {}; }
     onChange(next);
   };
   const aliases = Object.entries(mcp.toolAliases ?? {});
@@ -83,6 +92,13 @@ function McpCard({ draft, agentId, mcp, others, startOpen, issues, onChange, onR
   const args = mcp.args ?? [];
   const setArgs = (next: string[]) => onChange({ ...mcp, args: next });
   const editor = useStore((s) => s.editor)!;
+  const fixed = mcp.port !== undefined;
+  const scope = mcp.scope ?? (fixed ? "all" : editor.mcpScope);
+  /** A fixed port can run only one copy, so a narrower scope goes when a port is set. */
+  const setPort = (text: string) => {
+    const port = text ? Math.trunc(Number(text)) : undefined;
+    onChange({ ...mcp, port, scope: port !== undefined && mcp.scope !== "all" ? undefined : mcp.scope });
+  };
   const timeout = useDraft(mcp.timeout, (text) => onChange({ ...mcp, timeout: text ? Math.trunc(Number(text)) : undefined }));
 
   return (
@@ -97,7 +113,7 @@ function McpCard({ draft, agentId, mcp, others, startOpen, issues, onChange, onR
       </div>
       {open && (
         <div className="mcp-body">
-          <Issues list={issues.filter((i) => !i.field || !FIELDS.includes(i.field))} />
+          <Issues list={issues.filter((i) => !i.field || !FIELDS.includes(i.field) || hidden.includes(i.field))} />
 
           <div className="sect first">General</div>
           <div className={`field ${mark(at("id"))}`}>
@@ -121,13 +137,25 @@ function McpCard({ draft, agentId, mcp, others, startOpen, issues, onChange, onR
               <div className="sect">Server</div>
               <div className={`field ${mark(at("transport"))}`}>
                 <label>Transport <Req />
-                  <InfoTip text="How Protean talks to the server it starts. HTTP: the server listens on a URL. stdio: Protean talks to it through its standard input and output." />
+                  <InfoTip text="How Protean talks to the server it starts. HTTP: the server listens on a port of this machine. stdio: Protean talks to it through its standard input and output." />
                 </label>
                 <div className="seg">
                   <button className={stdio ? "" : "on"} onClick={() => setTransport("http")}>HTTP</button>
                   <button className={stdio ? "on" : ""} onClick={() => setTransport("stdio")}>stdio</button>
                 </div>
                 <Issues list={at("transport")} />
+              </div>
+              <div className={`field ${mark(at("scope"))}`}>
+                <label>Scope
+                  <InfoTip text="Who shares one running copy of the server. Instance: each agent instance has its own. Chat: the agents of one chat share one. All chats: every chat of the family shares one." />
+                </label>
+                <div className="seg">
+                  {SCOPES.map((s) => (
+                    <button key={s.id} className={scope === s.id ? "on" : ""} disabled={fixed && s.id !== "all"} title={fixed && s.id !== "all" ? FIXED_PORT : undefined}
+                      onClick={() => onChange({ ...mcp, scope: s.id })}>{s.name}</button>
+                  ))}
+                </div>
+                <Issues list={at("scope")} />
               </div>
               <div className={`field ${mark(at("command"))}`}>
                 <label>Command <Req />
@@ -180,13 +208,28 @@ function McpCard({ draft, agentId, mcp, others, startOpen, issues, onChange, onR
           {!stdio && (
             <>
               <div className="sect">Connection</div>
-              <div className={`field ${mark(at("url"))}`}>
-                <label>URL <Req />
-                  <InfoTip text="Where the server listens, for example https://example.com/mcp." />
-                </label>
-                <input className={`input mono ${mark(at("url"))}`} placeholder="https://example.com/mcp" value={mcp.url ?? ""} onChange={(e) => onChange({ ...mcp, url: e.target.value })} />
-                <Issues list={at("url")} />
-              </div>
+              {external ? (
+                <div className={`field ${mark(at("url"))}`}>
+                  <label>URL <Req />
+                    <InfoTip text="Where the server listens, for example https://example.com/mcp." />
+                  </label>
+                  <input className={`input mono ${mark(at("url"))}`} placeholder="https://example.com/mcp" value={mcp.url ?? ""} onChange={(e) => onChange({ ...mcp, url: e.target.value })} />
+                  <Issues list={at("url")} />
+                </div>
+              ) : (
+                <div className="row">
+                  <div className={`field ${mark(at("port"))}`}>
+                    <label>Port <InfoTip text={PORT_TIP} /></label>
+                    <input className={`input mono ${mark(at("port"))}`} type="number" min={1} max={65535} placeholder="picked by Protean" value={mcp.port ?? ""} onChange={(e) => setPort(e.target.value)} />
+                    <Issues list={at("port")} />
+                  </div>
+                  <div className={`field ${mark(at("path"))}`}>
+                    <label>Path <InfoTip text="The path of the server's MCP endpoint." /></label>
+                    <input className={`input mono ${mark(at("path"))}`} placeholder={editor.mcpPath} value={mcp.path ?? ""} onChange={(e) => onChange({ ...mcp, path: e.target.value || undefined })} />
+                    <Issues list={at("path")} />
+                  </div>
+                </div>
+              )}
               <div className={`field ${mark(at("clientHeaders"))}`}>
                 <label>Client headers
                   <InfoTip text="Headers Protean sends with every request, such as an API key. The names go into family.json. The values stay on this device, in your keys folder, and are never published." />

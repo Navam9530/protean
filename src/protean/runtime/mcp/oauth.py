@@ -43,7 +43,7 @@ from protean.core.sse import Event
 from protean.core.storage import read_json, write_json_atomic
 from protean.family import values
 from protean.family.folder import agent_dicts
-from protean.family.schemas import McpEntry, McpOAuth
+from protean.family.schemas import McpEntry, McpOAuth, local_url
 
 if TYPE_CHECKING:
     import httpx2
@@ -93,9 +93,10 @@ class Target:
     entry says about signing in."""
 
     key: Key
-    url: str
+    url: str  # where the requests go
     oauth: McpOAuth
     client_secret: str | None = None
+    kept_for: str = ""  # the address its sign-in is kept for, when it is not `url`
 
 
 def target(
@@ -105,17 +106,24 @@ def target(
     server: McpEntry,
     given: values.McpValues,
 ) -> Target | None:
-    """The target of `server`, or None for one that has no address (a stdio server)."""
-    if not server.url or (
-        server.managed_by == "harness" and server.transport != "http"
-    ):
+    """The target of `server`, or None for one that has no address (a stdio server). A server
+    Protean starts has its `url` only once it is started; its sign-in is kept for what does not
+    change from one start to the next (see `local_url`)."""
+    if server.managed_by == "harness":
+        if server.transport != "http":
+            return None
+        kept = local_url(server.port, server.path)
+    elif server.url:
+        kept = server.url
+    else:
         return None
     oauth = server.oauth or McpOAuth()
     return Target(
         (scope, name, agent_id, server.id),
-        server.url,
+        server.url or kept,
         oauth,
         given.oauth_client_secret if oauth.client_id else None,
+        kept,
     )
 
 
@@ -247,7 +255,7 @@ def read(t: Target) -> dict | None:
     """What the sign-in of `t` left, or None when it has none: a sign-in made for another address
     does not count, and is removed."""
     saved = _load(t.key)
-    if saved is not None and saved.get("url") != t.url:
+    if saved is not None and saved.get("url") != (t.kept_for or t.url):
         _drop(t.key)
         saved = None
     return saved
@@ -255,7 +263,7 @@ def read(t: Target) -> dict | None:
 
 def _write(t: Target, saved: dict) -> None:
     whole = _whole(t.key)
-    block = {**_secret_in(whole), **saved, "url": t.url}
+    block = {**_secret_in(whole), **saved, "url": t.kept_for or t.url}
     write_json_atomic(path(t.key), {**whole, values.SIGN_IN: block})
 
 
@@ -776,11 +784,15 @@ def _http_entries(family: dict) -> dict[tuple[str, str], str]:
         if not isinstance(agent, dict):
             continue
         for mcp in agent.get("mcps") or []:
-            if not isinstance(mcp, dict) or not mcp.get("url"):
+            if not isinstance(mcp, dict) or mcp.get("transport") == "stdio":
                 continue
+            if mcp.get("managedBy") == "harness":
+                address = local_url(mcp.get("port"), mcp.get("path"))
+            else:
+                address = mcp.get("url")
             own = [str(n).lower() for n in mcp.get("clientHeaders") or []]
-            if "authorization" not in own and mcp.get("transport") != "stdio":
-                found[(agent.get("id"), mcp.get("id"))] = mcp["url"]
+            if address and "authorization" not in own:
+                found[(agent.get("id"), mcp.get("id"))] = address
         stack += agent.get("sub-agents") or []
     return found
 

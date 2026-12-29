@@ -80,7 +80,6 @@ def test_connections_are_kept_in_an_owner_only_array(home) -> None:
         "expiresAt": 1765731600,
         "clientId": "client-1",
         "email": "me@x.test",
-        "background": False,
         "ended": False,
         "signedOut": False,
     }
@@ -286,7 +285,6 @@ def test_a_sign_in_that_ended_keeps_its_account_and_has_no_tokens_on_disk(home) 
         "clientId": "client-1",
         "subject": "user-1",
         "email": "me@x.test",
-        "background": False,
         "ended": True,
         "signedOut": True,
     }

@@ -31,7 +31,7 @@ function AgentNode({ data, id }: NodeProps) {
         <i />
         <span>{plural(agent.skills.length, "skill")}</span>
         <i />
-        <span>{plural(agent["sub-agents"].length, "sub-agent")}</span>
+        <span>{plural(agent.hooks.length, "hook")}</span>
       </div>
       <div className="addzone nodrag nopan" onClick={(e) => e.stopPropagation()}>
         <button className="add-btn" title="Add sub-agent" onClick={() => addChild(id)}><Plus size={15} /></button>

@@ -10,5 +10,5 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from oauth_fake import Fake
 
-Fake(mcp_port=int(sys.argv[1]), auth_port=int(sys.argv[2]))
+Fake(mcp_port=int(sys.argv[1]), auth_port=int(sys.argv[2]), host="localhost")
 time.sleep(600)

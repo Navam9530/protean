@@ -428,8 +428,54 @@ def test_import_rejects_a_bad_agent_id(client) -> None:
                 "managedBy": "harness",
                 "transport": "http",
                 "command": "node",
+                "url": "http://x",
             },
-            "need a url",
+            "have a port and a path, not a url",
+        ),
+        (
+            {
+                "id": "a",
+                "managedBy": "harness",
+                "transport": "http",
+                "command": "node",
+                "port": 70000,
+            },
+            "must be a port number",
+        ),
+        (
+            {
+                "id": "a",
+                "managedBy": "harness",
+                "transport": "http",
+                "command": "node",
+                "path": "mcp",
+            },
+            "must start with /",
+        ),
+        (
+            {
+                "id": "a",
+                "managedBy": "harness",
+                "transport": "stdio",
+                "command": "node",
+                "port": 8000,
+            },
+            "stdio MCP servers have no port or path",
+        ),
+        (
+            {"id": "a", "managedBy": "external", "url": "https://x", "scope": "all"},
+            "cannot set transport, command, args",
+        ),
+        (
+            {
+                "id": "a",
+                "managedBy": "harness",
+                "transport": "http",
+                "command": "node",
+                "port": 8000,
+                "scope": "chat",
+            },
+            "a fixed port can run only one copy",
         ),
         (
             {

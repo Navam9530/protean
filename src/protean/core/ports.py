@@ -26,6 +26,13 @@ def find_running() -> int | None:
     return next((p for p in _ports() if is_protean(p)), None)
 
 
+def free_port() -> int:
+    """A port on this machine that nothing listens on now, for a server that is about to start."""
+    with socket.socket() as sock:
+        sock.bind((config.HOST, 0))
+        return sock.getsockname()[1]
+
+
 def bind_free() -> socket.socket | None:
     """Bind the first free port. The caller hands the open socket to uvicorn, so nothing can
     grab the port in between."""

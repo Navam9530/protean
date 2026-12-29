@@ -50,13 +50,13 @@ export default function SignIn({ draft, agentId, mcp, issues }: { draft: string;
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <span className="tag" style={state === "signed-in" ? { color: "var(--ok)" } : state === "expired" ? { color: "var(--danger)" } : undefined}>{WORDS[state]}</span>
           {state === "signed-in" && status?.scope && <code className="hint">{status.scope}</code>}
-          <button className="btn" disabled={!mcp.url} onClick={() => void start()}>{state === "signed-in" ? "Sign in again" : "Sign in"}</button>
+          <button className="btn" disabled={mcp.managedBy === "external" ? !mcp.url : !mcp.command?.trim()} onClick={() => void start()}>{state === "signed-in" ? "Sign in again" : "Sign in"}</button>
           {state === "signed-in" && <button className="btn ghost" onClick={() => void leave()}>Sign out</button>}
         </div>
       )}
       <Issues list={at} />
       {problem && <div className="mp-error">{problem}</div>}
-      {dialog && <McpSignInDialog name={draft} agentId={agentId} mcpId={mcp.id} url={mcp.url ?? ""} onClose={() => setDialog(false)}
+      {dialog && <McpSignInDialog name={draft} agentId={agentId} mcpId={mcp.id} url={mcp.url ?? "http://localhost"} onClose={() => setDialog(false)}
         onSignedIn={(done) => {
           useStore.getState().setSignIn(agentId, mcp.id, { state: done.state, scope: done.scope });
           useStore.getState().setIssues(done.issues); // a failed save's "needs a sign-in" is out of date now

@@ -11,7 +11,6 @@ A server that does not pass raises `Failure`: the field of its entry to point at
 
 import asyncio
 import contextlib
-import ipaddress
 import json
 import socket
 import ssl
@@ -33,7 +32,8 @@ from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
 from protean import config
-from protean.family.schemas import McpEntry
+from protean.core import ports
+from protean.family.schemas import McpEntry, local_url
 from protean.runtime import processes, shell
 from protean.runtime.mcp import oauth
 from protean.runtime.mcp.failure import Failure
@@ -226,15 +226,6 @@ def address(url: str) -> tuple[str, int]:
     return host, port
 
 
-def is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
 async def _listening(host: str, port: int) -> bool:
     try:
         _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), 1)
@@ -375,7 +366,7 @@ def _explain_status(
         return Failure("clientHeaders" if headers else "url", message + said)
     if status == 404:
         return Failure(
-            "url", f"Answered 404: nothing is at {url} (is the path right?).{said}"
+            "path", f"Answered 404: nothing is at {url} (is the path right?).{said}"
         )
     if status in (405, 406):
         return Failure(
@@ -472,6 +463,16 @@ async def _explain_http(
     return Failure("url", f"{type(leaf).__name__}: {leaf}{_output(tail)}")
 
 
+def _placed(mcp: McpEntry, failed: Failure) -> Failure:
+    """Point a failure to reach `mcp` at a field its entry has: a server Protean starts has a port
+    and a path, any other a url."""
+    if mcp.managed_by == "external":
+        failed.field = "url" if failed.field == "path" else failed.field
+    else:
+        failed.field = "port" if failed.field == "url" else failed.field
+    return failed
+
+
 async def _external(
     mcp: McpEntry, headers: dict[str, str], auth: httpx2.Auth | None
 ) -> Probed:
@@ -486,7 +487,7 @@ async def _external(
     except (Exception, BaseExceptionGroup) as exc:
         if isinstance(_leaf(exc), asyncio.CancelledError):
             raise
-        raise await _explain_http(exc, mcp.url, headers, []) from None
+        raise _placed(mcp, await _explain_http(exc, mcp.url, headers, [])) from None
 
 
 async def _until_listening(
@@ -507,11 +508,27 @@ def _no_answer(
     mcp: McpEntry, proc: asyncio.subprocess.Process, tail: deque[str]
 ) -> str:
     running = "the server is running" if proc.returncode is None else "it ended"
+    asked = f"port {mcp.port}" if mcp.port else f"the port in {(mcp.args or [])[-2]}"
     return (
         f"Nothing answered at {mcp.url} within {config.MCP_START_TIMEOUT} s, "
-        f"though {running}. Does it listen on the port in the URL?"
+        f"though {running}. Does it listen on {asked}?"
         f"{SLOW_START}{_output(tail)}"
     )
+
+
+def started(mcp: McpEntry, env: dict[str, str]) -> McpEntry:
+    """A harness-managed http entry as it is started now: with its address and, when it fixes no
+    port, a free one that the server is told with `--port <number>` after its own arguments (a
+    `port` variable in `env`, its serverEnv, renames the flag). Any other entry comes back as it
+    is."""
+    if mcp.managed_by != "harness" or mcp.transport != "http":
+        return mcp
+    port, args = mcp.port, mcp.args or []
+    if port is None:
+        port = ports.free_port()
+        flag = env.get(config.MCP_PORT_FLAG, config.MCP_PORT_FLAG)
+        args = [*args, f"--{flag}", str(port)]
+    return mcp.model_copy(update={"args": args, "url": local_url(port, mcp.path)})
 
 
 @contextlib.asynccontextmanager
@@ -521,14 +538,14 @@ async def serving(
     """Start the server of a harness-managed http entry, wait until it listens, and stop it (with
     everything it started) afterwards. Gives the process, its last lines of output, and the time the
     server's start-up budget ends (`asyncio.timeout_at`), for what is done with it. Raises
-    `Failure` when it does not start."""
+    `Failure` when it does not start. `mcp` is as `started` gave it."""
     assert mcp.command and mcp.url
     host, port = address(mcp.url)
-    if is_loopback(host) and await _listening(host, port):
+    if await _listening(host, port):
         raise Failure(
-            "url",
+            "port",
             f"Something is already listening on {host}:{port}, so the server cannot start "
-            "there. Stop it, or use another port in the URL and in the arguments.",
+            "there. Stop it, or use another port (here and in the arguments).",
         )
     async with processes.running([mcp.command, *(mcp.args or [])], folder, env) as (
         proc,
@@ -548,7 +565,7 @@ async def serving(
                 f"listening.{_output(tail)}",
             ) from None
         except TimeoutError:
-            raise Failure("url", _no_answer(mcp, proc, tail)) from None
+            raise Failure("port", _no_answer(mcp, proc, tail)) from None
         yield proc, tail, deadline
 
 
@@ -565,11 +582,13 @@ async def _http(
             async with asyncio.timeout_at(deadline):
                 probed = await handshake(mcp.url, headers, auth, _metadata_url(mcp))
         except TimeoutError:
-            raise Failure("url", _no_answer(mcp, proc, tail)) from None
+            raise Failure("port", _no_answer(mcp, proc, tail)) from None
         except (Exception, BaseExceptionGroup) as exc:
             if isinstance(_leaf(exc), asyncio.CancelledError):
                 raise
-            raise await _explain_http(exc, mcp.url, headers, list(tail)) from None
+            raise _placed(
+                mcp, await _explain_http(exc, mcp.url, headers, list(tail))
+            ) from None
         if proc.returncode == 0:
             probed.note = (
                 "The start command ended but the server answers: it runs outside "
@@ -632,7 +651,8 @@ async def sign_in(
         except (Exception, BaseExceptionGroup) as exc:
             if isinstance(_leaf(exc), asyncio.CancelledError):
                 raise
-            raise await _explain_http(exc, mcp.url or "", headers, tail) from None
+            failed = await _explain_http(exc, mcp.url or "", headers, tail)
+            raise _placed(mcp, failed) from None
 
     if mcp.managed_by == "external":
         return await connect([])

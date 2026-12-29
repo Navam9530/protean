@@ -129,7 +129,6 @@ async def _finish(
     redirect: str,
     existing: Connection | None,
     label: str | None,
-    background: bool,
 ) -> Connection:
     """Steps 8-10: the code for the tokens, the id token checked, and the connection kept (a new one,
     or the one signed in again, in its place, when it is the same account)."""
@@ -173,7 +172,6 @@ async def _finish(
         client_id=client_id,
         subject=who.subject,
         email=who.email or (before.email if before else None),
-        background=background,
     )
     if existing is not None:
         return store.replace(
@@ -192,12 +190,9 @@ async def _finish(
     )
 
 
-async def sign_in(
-    *, label: str | None, background: bool, reconnect: str | None
-) -> AsyncGenerator[Event]:
+async def sign_in(*, label: str | None, reconnect: str | None) -> AsyncGenerator[Event]:
     """Events: `url` ({authorizationUrl, redirectUri}): the person is to open it; then one `done`
-    ({connection}: the one saved) or an error. `label` None: ChatGPT (and the account's email).
-    `background`: the person agreed that runs in the background may use this plan."""
+    ({connection}: the one saved) or an error. `label` None: ChatGPT (and the account's email)."""
     global _going
     # Step 1 arrived (the route opened this stream). Step 2: one at a time, what must hold, then listen
     if _going is not None:
@@ -254,7 +249,6 @@ async def sign_in(
                     redirect=redirect,
                     existing=existing,
                     label=label,
-                    background=background,
                 )
             },
         )

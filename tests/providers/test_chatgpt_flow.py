@@ -117,7 +117,7 @@ def credential_of(connection_id: str) -> OAuth:
 
 async def drive(person: Person = come_back, **given) -> Events:
     """Sign in, doing at the address what `person` does (by default: coming back with the code)."""
-    wanted = {"label": None, "background": False, "reconnect": None, **given}
+    wanted = {"label": None, "reconnect": None, **given}
     found: Events = []
     async for event in chatgpt.sign_in(**wanted):
         found.append(event)
@@ -168,7 +168,7 @@ def test_a_first_sign_in_is_saved_and_the_host_id_is_made_for_it() -> None:
     assert isinstance(held, OAuth)
     assert (held.access, held.refresh) == ("at-1", "rt-1")
     assert (held.client_id, held.email) == ("client-1", "me@x.test")
-    assert held.background is False and held.ended is False and not held.signed_out
+    assert held.ended is False and not held.signed_out
     assert held.subject == "user-1"  # who it is: what a later sign-in is compared with
     assert time.time() + 3500 < held.expires_at <= time.time() + 3600
     assert oct(config.MODELS_FILE.stat().st_mode & 0o777) == "0o600"
@@ -202,11 +202,6 @@ def test_the_host_id_stays_the_same_for_the_next_sign_in() -> None:
     sign(person)
     sign(person)
     assert seen[0] == seen[1] == f"urn:uuid:{profile_file()['openai_host_id']}"
-
-
-def test_background_runs_are_allowed_only_when_the_person_said_so() -> None:
-    assert credential_of(connection_of(sign()[0]).id).background is False
-    assert credential_of(connection_of(sign(background=True)[0]).id).background is True
 
 
 def test_a_label_that_was_chosen_is_used_and_may_be_another_provider_s() -> None:
@@ -452,13 +447,11 @@ def test_a_paste_with_no_sign_in_going_on() -> None:
 # ---- one at a time, and ending ------------------------------------------------------------------------------------
 def test_only_one_sign_in_goes_on_at_a_time() -> None:
     async def go():
-        first = chatgpt.sign_in(label=None, background=False, reconnect=None)
+        first = chatgpt.sign_in(label=None, reconnect=None)
         info = (await anext(first))[1]
         try:
             with pytest.raises(AppError) as caught:
-                await anext(
-                    chatgpt.sign_in(label=None, background=False, reconnect=None)
-                )
+                await anext(chatgpt.sign_in(label=None, reconnect=None))
         finally:
             await first.aclose()
         return info, caught.value
@@ -473,7 +466,7 @@ def test_only_one_sign_in_goes_on_at_a_time() -> None:
 
 def test_closing_the_stream_ends_the_sign_in_and_another_can_start() -> None:
     async def go():
-        events = chatgpt.sign_in(label=None, background=False, reconnect=None)
+        events = chatgpt.sign_in(label=None, reconnect=None)
         info = (await anext(events))[1]
         assert chatgpt._going is not None
         await events.aclose()  # the browser tab was closed: the stream with it
@@ -489,14 +482,14 @@ def test_closing_the_stream_ends_the_sign_in_and_another_can_start() -> None:
 def test_signing_in_again_keeps_the_connection_and_asks_for_the_account_s_client() -> (
     None
 ):
-    old = ended_of("Home plan", background=True)
+    old = ended_of("Home plan")
     seen: dict[str, str] = {}
 
     async def person(info: dict) -> None:
         seen.update(query(info["authorizationUrl"]))
         await come_back(info, client_id=None)  # OpenAI need not say it again
 
-    events, token = sign(person, reconnect=old.id, background=False)
+    events, token = sign(person, reconnect=old.id)
     assert seen["client_id"] == "client-1" and seen["login_hint"] == "me@x.test"
     assert "agent_name_hint" not in seen  # the client has its name already
     assert form(token)["client_id"] == "client-1"
@@ -506,7 +499,7 @@ def test_signing_in_again_keeps_the_connection_and_asks_for_the_account_s_client
     assert connection_of(events) == now and now.label == "Home plan"
     held = credential_of(old.id)
     assert (held.access, held.refresh) == ("at-1", "rt-1")
-    assert held.ended is False and held.background is False  # what was asked now
+    assert held.ended is False
     assert held.subject == "user-1"  # a sign-in that did not know its account now does
 
 

@@ -3,7 +3,7 @@
 import { api, folderForm, pickable, stream, type OnEvent } from "./api";
 import { layout, walk } from "./state/tree";
 import { ID } from "./state/useIdField";
-import type { Agent, AgentSettings, Effort, Family, Origin } from "./types/family";
+import type { Agent, AgentSettings, Effort, Family, McpScope, Origin } from "./types/family";
 import type { Issue } from "./types/issue";
 
 /** An agent of the picture on a family card: its place in the tree and its colour. */
@@ -57,6 +57,9 @@ export interface Editor {
   newHarnessMcp: { transport: "http" | "stdio"; command: string };
   newHook: { id: string; event: string; action: string };
   hookEvents: string[];
+  hookTimeoutSeconds: number; // then a hook is stopped
+  mcpPath: string; // of a local http server that names none
+  mcpScope: McpScope; // of a server Protean runs that names none and fixes no port
 }
 /** A connection as an agent chooses it. */
 export interface ConnectionChoice { id: string; label: string; provider: Provider; default: boolean }
@@ -296,7 +299,7 @@ export type { Effort };
 export interface Connection {
   id: string; provider: Provider; label: string; type: "apiKey" | "oauth";
   baseUrl?: string; // an OpenAI key for an OpenAI-compatible service
-  email?: string; expiresAt?: number; background?: boolean; // a sign-in
+  email?: string; expiresAt?: number; // a sign-in
   ended?: boolean; // a sign-in with no tokens: OpenAI would not renew them, or the person signed out
   signedOut?: boolean; // ...and it was the person: the account is kept, so signing in again makes no new client
   default: boolean; // the model an agent uses when it has none of its own
@@ -306,10 +309,10 @@ export interface Connection {
 }
 export interface NewKey { provider: Provider; label: string; key: string; baseUrl?: string }
 /** What to change: what is left out stays, and `baseUrl: null` takes the address away. A sign-in has only
- * `label`, `background` and the default-model fields to change. `default: true` makes this the connection
+ * `label` and the default-model fields to change. `default: true` makes this the connection
  * an agent uses when it has none of its own (and clears `default` on whichever connection had it). */
 export interface ChangeKey {
-  label?: string; key?: string; baseUrl?: string | null; background?: boolean;
+  label?: string; key?: string; baseUrl?: string | null;
   default?: boolean; defaultModel?: string; defaultEffort?: Effort | null;
 }
 
@@ -331,9 +334,8 @@ export const signOutConnection = (id: string) =>
 export const askKey = (id: string) => api<{ key: string }>(`/models/${id}/key`, "POST").then((r) => r.key);
 
 /** ---- signing in with ChatGPT (src/protean/providers/chatgpt.py) ---- */
-/** `connectionId`: sign in again the connection that has it, which keeps its id. `background`: the person
- * agrees that runs in the background (jobs, hooks) may use the plan. `label` left out: ChatGPT (and the email). */
-interface ChatgptRequest { label?: string; background?: boolean; connectionId?: string }
+/** `connectionId`: sign in again the connection that has it, which keeps its id. `label` left out: ChatGPT (and the email). */
+interface ChatgptRequest { label?: string; connectionId?: string }
 /** Sign in: `onEvent` gets `url` (open it), and the promise ends with the connection that was saved. Aborting
  * `signal` ends the sign-in. */
 export const chatgptSignIn = (body: ChatgptRequest, onEvent: OnEvent, signal: AbortSignal) =>

@@ -31,7 +31,6 @@ function Row({ c, onEdit, onAgain, onSignOut, onDelete, onChangeDefault }: {
         {c.type === "oauth"
           ? <span className={`tag ${c.signedOut ? "" : c.ended ? "bad" : "ok"}`}>{c.signedOut ? "Signed out" : c.ended ? "Sign-in ended" : "Signed in"}</span>
           : <span className="tag">API key</span>}
-        {c.type === "oauth" && c.background && <span className="tag" title="Runs in the background may use this plan">Background runs</span>}
         {c.baseUrl && <span className="tag" title={c.baseUrl}>{hostOf(c.baseUrl)}</span>}
         {c.email && <span className="hint">{c.email}</span>}
       </div>

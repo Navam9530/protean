@@ -85,7 +85,6 @@ class OAuth(Strict):
         None  # the account's identity (its id token's `sub`): who must sign in again
     )
     email: str | None = None  # the account, to show (two accounts can have the same)
-    background: bool = False  # the person agreed to background runs on this plan
     ended: bool = (
         False  # no tokens: OpenAI would not renew them, or the person signed out
     )

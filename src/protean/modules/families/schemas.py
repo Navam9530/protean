@@ -96,8 +96,11 @@ class Editor(CamelModel):
     new_agent: dict[str, Any]
     new_mcp: dict[str, Any]
     new_harness_mcp: dict[str, Any]  # what a server gets when Protean is to run it
+    mcp_path: str  # of a local http server that names none
+    mcp_scope: str  # of a server Protean runs that names none and fixes no port
     new_hook: dict[str, Any]
     hook_events: list[str]  # in the order a run goes through them
+    hook_timeout_seconds: int
 
 
 class ConnectionChoice(CamelModel):

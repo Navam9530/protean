@@ -46,12 +46,14 @@ def entry(**fields) -> McpEntry:
 
 
 def over_http(script: str, port: int, path: str = "/mcp", **fields) -> McpEntry:
+    """A server Protean starts, on a fixed port, as it is started."""
     http = {
         "transport": "http",
         "args": [script, "--port", str(port)],
-        "url": f"http://127.0.0.1:{port}{path}",
+        "port": port,
+        "path": path,
     }
-    return entry(**{**http, **fields})
+    return mcp.started(entry(**{**http, **fields}), {})
 
 
 def external(url: str, **fields) -> McpEntry:
@@ -279,10 +281,45 @@ def test_a_port_that_is_taken_before_the_server_starts(tmp_path: Path) -> None:
         taken.bind(("127.0.0.1", port))
         taken.listen()
         failed = failure(over_http(LEGACY, port), tmp_path)
-    assert failed.field == "url"
+    assert failed.field == "port"
     assert failed.message.startswith(
-        f"Something is already listening on 127.0.0.1:{port}"
+        f"Something is already listening on localhost:{port}"
     )
+
+
+def test_a_server_with_no_port_is_given_a_free_one(tmp_path: Path) -> None:
+    launched = mcp.started(entry(transport="http", args=[LEGACY]), {})
+    script, flag, port = launched.args or []
+    assert (script, flag) == (LEGACY, "--port") and port.isdigit()
+    assert launched.url == f"http://localhost:{port}/mcp"
+    assert probe(launched, tmp_path).tools
+
+
+def test_a_port_variable_renames_the_flag(tmp_path: Path) -> None:
+    code = (  # a server that takes its port as --my_port
+        "import runpy, sys\n"
+        f"sys.argv = [{LEGACY!r}, '--port', sys.argv[sys.argv.index('--my_port') + 1]]\n"
+        f"runpy.run_path({LEGACY!r}, run_name='__main__')\n"
+    )
+    server = entry(transport="http", args=["-c", code], serverEnv=["port"])
+    launched = mcp.started(server, {"port": "my_port"})
+    assert (launched.args or [])[-2] == "--my_port"
+    assert probe(launched, tmp_path, env=child_env({"port": "my_port"})).tools
+
+
+def test_a_fixed_port_adds_nothing_to_the_arguments() -> None:
+    server = entry(transport="http", args=["server.js"], port=8000, path="/api/mcp")
+    launched = mcp.started(server, {"port": "my_port"})
+    assert launched.args == ["server.js"]
+    assert launched.url == "http://localhost:8000/api/mcp"
+
+
+def test_a_stdio_or_external_server_is_started_as_it_is() -> None:
+    external_one = McpEntry.model_validate(
+        {"id": "x", "managedBy": "external", "url": "https://x/mcp"}
+    )
+    for server in (entry(), external_one):
+        assert mcp.started(server, {}) is server
 
 
 def test_a_server_that_exits_before_it_listens(tmp_path: Path) -> None:
@@ -300,16 +337,16 @@ def test_a_server_that_runs_but_never_listens(tmp_path: Path, quick: None) -> No
     failed = failure(
         over_http("-c", port, args=["-c", "import time; time.sleep(60)"]), tmp_path
     )
-    assert failed.field == "url"
+    assert failed.field == "port"
     assert (
-        f"Nothing answered at http://127.0.0.1:{port}/mcp within 1 s, though the server is running."
+        f"Nothing answered at http://localhost:{port}/mcp within 1 s, though the server is running."
         in failed.message
     )
 
 
 def test_a_url_with_the_wrong_path_is_a_404(tmp_path: Path) -> None:
     failed = failure(over_http(LEGACY, free_port(), path="/wrong"), tmp_path)
-    assert failed.field == "url" and failed.message.startswith(
+    assert failed.field == "path" and failed.message.startswith(
         "Answered 404: nothing is at "
     )
 

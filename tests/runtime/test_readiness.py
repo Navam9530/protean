@@ -53,7 +53,7 @@ def http(port: int, server_id: str = "web", **fields) -> dict:
         server_id,
         transport="http",
         args=["server.py", "--port", str(port)],
-        url=f"http://127.0.0.1:{port}/mcp",
+        port=port,
         **fields,
     )
 
@@ -373,6 +373,12 @@ def test_two_tools_that_would_end_up_with_one_name_block_the_save(client, home) 
     ]
 
 
+def test_a_server_with_no_port_is_given_one_and_checked(client, home) -> None:
+    make_draft(client, home, lead=[stdio("web", transport="http", args=["server.py"])])
+    events = save(client)
+    assert final(events, "web")["state"] == "ok" and saved(home)
+
+
 # ---- servers that cannot both run ----------------------------------------------------------------------
 
 
@@ -385,7 +391,9 @@ def test_two_servers_of_one_family_on_one_port_are_reported_and_only_one_is_star
     )
     events = save(client)
     failure = error(events)
-    assert [(i["itemId"], i["field"]) for i in failure["issues"]] == [("second", "url")]
+    assert [(i["itemId"], i["field"]) for i in failure["issues"]] == [
+        ("second", "port")
+    ]
     assert failure["issues"][0]["message"] == (
         f"Port {port} is also used by “first” of “lead”: two servers cannot both listen on it."
     )

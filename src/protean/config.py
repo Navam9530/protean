@@ -100,7 +100,15 @@ NEW_FAMILY_VERSION = "0.1.0"
 NEW_AGENT = {"id": "agent", "name": "agent", "description": ""}  # ids get a number
 NEW_MCP = {"id": "mcp", "managedBy": "external", "url": "", "clientHeaders": []}
 NEW_HARNESS_MCP = {"transport": "http", "command": ""}  # when Protean is to run it
+# An http server Protean runs is on this machine: at its "port", or at a free one passed as `--port N`
+# (a serverEnv variable of this name renames the flag), with this path unless the entry has one.
+MCP_PORT_FLAG = "port"
+MCP_PATH = "/mcp"
+# Who shares a server process; one with a fixed port can only be shared by "all".
+DEFAULT_MCP_SCOPE = "chat"
 NEW_HOOK = {"id": "hook", "event": "turnEnd", "action": ""}
+# Seconds after which a hook is stopped: Claude Code's default for command hooks.
+HOOK_TIMEOUT = 600
 DEFAULT_BUMP = "patch"  # of a saved family that is saved again
 
 # What an agent's runtime settings are until the person changes them (see family/settings.py).

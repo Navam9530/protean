@@ -3,6 +3,8 @@
 // the autosave can tell the backend where its kept values are now (see movesBetween in backend.ts).
 /** Name -> what it was called when it was first known. A name not listed was never renamed. */
 export type Origin = Record<string, string>;
+/** Who shares one running copy of a server Protean starts. */
+export type McpScope = "instance" | "chat" | "all";
 export interface McpEntry {
   key?: string;
   clientHeaderOrigin?: Origin;
@@ -13,7 +15,10 @@ export interface McpEntry {
   command?: string; // harness only: the program that starts the server (node, python3, npx, uvx ...)
   args?: string[]; // harness only: its arguments, one each, with no shell
   cwd?: string; // harness only: the folder mcps/<agent>/<cwd>/ it runs in and ships with; without one it runs in the family folder
-  url?: string; // not set for stdio
+  url?: string; // external only
+  port?: number; // harness http only: a fixed one; without it Protean picks a free one at each start
+  path?: string; // harness http only: of its endpoint
+  scope?: McpScope; // harness only
   clientHeaders?: string[]; // not set for stdio
   serverEnv?: string[]; // not set when external
   /** How to sign in (OAuth), for a server that wants it and does not register clients by itself; http only. */
@@ -51,6 +56,7 @@ export interface Hook {
   action: string; // the command
   cwd?: string; // the folder hooks/<agent>/<cwd>/ it runs in and ships with; without one it runs in the family folder
   env?: string[]; // names of the environment variables the command needs
+  wait?: boolean; // the agent takes no next step until the hook has finished
   envValues?: Record<string, string>; // UI only: the values the editor knows; they are kept in the keys folder, never in family.json
   envStored?: string[]; // UI only: the names that have a value the editor has not seen
 }

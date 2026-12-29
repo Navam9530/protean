@@ -34,7 +34,7 @@ export const sentence = (text: string) => (text ? text[0].toUpperCase() + text.s
 
 const FIELD: Record<string, string> = {
   name: "Name", id: "ID", description: "Description", prompt: "Prompt", "sub-agents": "Sub-agents",
-  transport: "Transport", command: "Command", args: "Arguments", url: "URL", folder: "Folder",
+  transport: "Transport", command: "Command", args: "Arguments", url: "URL", port: "Port", path: "Path", scope: "Scope", wait: "Wait", folder: "Folder",
   serverEnv: "Server environment variable", clientHeaders: "Client header", disabledTools: "Disabled tools",
   toolAliases: "Tool aliases", env: "Environment variable", action: "Command", cwd: "Folder", event: "Event",
   oauth: "Sign-in", headersHelper: "Headers command",

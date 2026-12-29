@@ -1,8 +1,7 @@
 """Signing in with ChatGPT: the calls to OpenAI's sign-in server, and what it sends back.
 
 This is the flow OpenAI offers apps for using a person's ChatGPT plan, under its "Sign in with
-ChatGPT" terms (the app signs in under its own name, keeps the tokens on the person's machine, and
-asks before it uses the plan in the background). OpenAI documents it for open-source and locally
+ChatGPT" terms (the app signs in under its own name and keeps the tokens on the person's machine). OpenAI documents it for open-source and locally
 hosted apps (https://developers.openai.com/siwc, the `token-sharing-open-source` pages) and lists its
 endpoints in https://auth.openai.com/.well-known/openid-configuration. Pi and OpenCode make the same
 calls. Everything that could change is here, in one place.

@@ -64,6 +64,7 @@ Note: Actual OAuth Flow starts from Step 12.
 import asyncio
 import logging
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
@@ -126,16 +127,18 @@ async def _connect(
 ) -> dict:
     from protean.runtime.mcp import client as mcp
 
+    env = {
+        n: given.server_env[n] for n in server.server_env or [] if n in given.server_env
+    }
+    server = mcp.started(server, env)
+    t = replace(
+        t, url=server.url or t.url
+    )  # a local server's address is known only now
     token = oauth.doing(session)  # the browser step finds the person through this
     try:
         provider = oauth.shared(t)
         # Steps 3-8 and 14-16 happen inside this connection, driven by the SDK with this provider
         provider.context.client_metadata.redirect_uris = [AnyUrl(session.redirect_uri)]
-        env = {
-            n: given.server_env[n]
-            for n in server.server_env or []
-            if n in given.server_env
-        }
         probed = await mcp.sign_in(server, folder, child_env(env), headers, provider)
     finally:
         oauth.done(token)

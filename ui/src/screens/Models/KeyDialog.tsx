@@ -3,18 +3,16 @@ import { Eye, EyeOff } from "lucide-react";
 import type { ChangeKey, Connection, ProviderInfo } from "../../backend";
 import { useModels } from "../../state/models";
 import Req from "../../components/Req";
-import BackgroundField from "./BackgroundField";
 import { useEscape } from "../../state/useEscape";
 
 /** Add a key of `provider`, or change one: its label, its key (left empty it stays) and, for OpenAI, the
- * address of an OpenAI-compatible service. A sign-in has only its label and background runs to change. */
+ * address of an OpenAI-compatible service. A sign-in has only its label to change. */
 export default function KeyDialog({ provider, editing, onClose }: { provider: ProviderInfo; editing?: Connection; onClose: () => void }) {
   const add = useModels((m) => m.add);
   const change = useModels((m) => m.change);
   const [label, setLabel] = useState(editing?.label ?? "");
   const [key, setKey] = useState("");
   const [baseUrl, setBaseUrl] = useState(editing?.baseUrl ?? "");
-  const [background, setBackground] = useState(editing?.background ?? false);
   const [shown, setShown] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -30,7 +28,6 @@ export default function KeyDialog({ provider, editing, onClose }: { provider: Pr
       if (editing) {
         const body: ChangeKey = {};
         if (label.trim() !== editing.label) body.label = label.trim();
-        if (signedIn && background !== (editing.background ?? false)) body.background = background;
         if (!signedIn && key.trim()) body.key = key.trim();
         if (!signedIn && provider.baseUrl && baseUrl.trim() !== (editing.baseUrl ?? "")) body.baseUrl = baseUrl.trim() || null;
         if (Object.keys(body).length) await change(editing.id, body);
@@ -50,7 +47,6 @@ export default function KeyDialog({ provider, editing, onClose }: { provider: Pr
           <input className="input" autoFocus value={label} placeholder="Work" onChange={(e) => setLabel(e.target.value)} />
           <span className="hint">What you pick it by. Unique among your {name} keys.</span>
         </div>
-        {signedIn && <BackgroundField checked={background} onChange={setBackground} />}
         {!signedIn && (
           <div className="field">
             <label>Key {!editing && <Req />}</label>

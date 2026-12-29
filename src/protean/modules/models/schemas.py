@@ -69,7 +69,7 @@ class NewKey(_Body):
 
 class Change(_Body):
     """What to change of a connection: what is left out stays. `baseUrl` null takes the address away.
-    A sign-in has only its label, `background` and the default-model fields to change.
+    A sign-in has only its label and the default-model fields to change.
 
     `default` true makes this the connection an agent uses when it has none of its own (and clears
     `default` on whichever connection had it); without a `defaultModel` it gets the
@@ -79,7 +79,6 @@ class Change(_Body):
     label: str | None = None
     key: str | None = None
     base_url: str | None = None
-    background: bool | None = None
     default: bool | None = None
     default_model: str | None = None
     default_effort: DefaultEffort | None = None
@@ -117,7 +116,6 @@ class Public(CamelModel):
     base_url: str | None = None
     email: str | None = None  # a sign-in: the account
     expires_at: float | None = None  # a sign-in: when its access token ends
-    background: bool | None = None  # a sign-in: whether background runs may use it
     ended: bool | None = (
         None  # a sign-in with no tokens: OpenAI would not renew them, or the person signed out
     )
@@ -153,7 +151,6 @@ def public(c: Connection) -> Public:
         type="oauth",
         email=cred.email,
         expires_at=None if cred.ended else cred.expires_at,
-        background=cred.background,
         ended=cred.ended,
         signed_out=cred.signed_out,
         default=c.default,
@@ -165,11 +162,9 @@ def public(c: Connection) -> Public:
 
 class ChatgptSignIn(_Body):
     """Start a sign-in with ChatGPT. `connectionId`: sign in again the connection that has that id,
-    which keeps it (and what holds its id). `background`: the person agrees that runs in the
-    background (jobs, hooks) may use the plan, as OpenAI's terms ask the app to make sure of."""
+    which keeps it (and what holds its id)."""
 
     label: str | None = None
-    background: bool = False
     connection_id: str | None = Field(None, pattern=CONNECTION_ID_PATTERN)
 
     @field_validator("label")

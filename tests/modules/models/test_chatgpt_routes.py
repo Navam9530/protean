@@ -16,7 +16,7 @@ from protean import config
 from protean.providers import chatgpt
 from protean.providers import connections as store
 from protean.providers import openai_oauth as oauth
-from protean.providers.schemas import ApiKey, Connection, OAuth
+from protean.providers.schemas import Connection, OAuth
 
 URL = "/api/models"
 SIGN_IN = f"{URL}/openai/chatgpt/sign-in"
@@ -76,7 +76,7 @@ def comes_back(info: dict, **params) -> None:
 def test_signing_in_through_the_app(live, caplog) -> None:
     with httpx2_respx.mock as m, caplog.at_level(logging.DEBUG):
         token = openai(m)
-        got = stream(live, comes_back, background=True)
+        got = stream(live, comes_back)
     assert [name for name, _ in got] == ["url", "done"]
     url = got[0][1]
     assert url["authorizationUrl"].startswith(oauth.AUTHORIZE_URL + "?")
@@ -92,7 +92,6 @@ def test_signing_in_through_the_app(live, caplog) -> None:
         "type": "oauth",
         "email": "me@x.test",
         "expiresAt": made["expiresAt"],
-        "background": True,
         "ended": False,
         "signedOut": False,
         "default": False,
@@ -213,7 +212,6 @@ def test_signing_in_again_a_connection_that_is_not_there(live) -> None:
         pytest.param({"connectionId": "not-an-id"}, id="not an id"),
         pytest.param({"label": ""}, id="empty label"),
         pytest.param({"label": "x" * 61}, id="long label"),
-        pytest.param({"background": "perhaps"}, id="not a bool"),
         pytest.param({"unknown": 1}, id="unknown field"),
     ],
 )
@@ -222,10 +220,9 @@ def test_a_request_that_is_not_right_is_a_422_before_any_stream(client, body) ->
 
 
 # ---- what a sign-in lets change ------------------------------------------------------------------------------------
-def test_a_sign_in_is_renamed_and_its_background_runs_are_set(client) -> None:
+def test_a_sign_in_is_renamed(client) -> None:
     signed = sign_in_of()
-    one = f"{URL}/{signed.id}"
-    got = client.patch(one, json={"label": "Renamed", "background": True})
+    got = client.patch(f"{URL}/{signed.id}", json={"label": "Renamed"})
     assert got.status_code == 200, got.text
     assert got.json()[0] == {
         "id": signed.id,
@@ -234,21 +231,17 @@ def test_a_sign_in_is_renamed_and_its_background_runs_are_set(client) -> None:
         "type": "oauth",
         "email": "me@x.test",
         "expiresAt": got.json()[0]["expiresAt"],
-        "background": True,
         "ended": False,
         "signedOut": False,
         "default": False,
     }
-    again = client.patch(one, json={"background": False})  # one field alone is enough
-    assert again.json()[0]["background"] is False
-    assert again.json()[0]["label"] == "Renamed"
     kept = store.get(signed.id).credential
     assert isinstance(kept, OAuth) and (kept.access, kept.refresh) == (
         "old-at",
         "old-rt",
     )
     for secret in TOKENS:
-        assert secret not in got.text + again.text
+        assert secret not in got.text
 
 
 @pytest.mark.parametrize(
@@ -260,24 +253,14 @@ def test_a_sign_in_is_renamed_and_its_background_runs_are_set(client) -> None:
         pytest.param({"label": "Fine", "key": "sk-new"}, id="a label and a key"),
     ],
 )
-def test_a_sign_in_has_only_a_label_and_background_runs_to_change(client, body) -> None:
+def test_a_sign_in_has_no_key_or_address_to_change(client, body) -> None:
     signed = sign_in_of()
     got = client.patch(f"{URL}/{signed.id}", json=body)
     assert (got.status_code, got.json()["error"]["code"]) == (422, "invalid_request")
     assert got.json()["error"]["message"] == (
-        "A sign-in has only a label, background runs and the default model to change."
+        "A sign-in has only a label and the default model to change."
     )
     assert store.get(signed.id) == signed  # nothing was changed, the label either
-
-
-def test_a_key_has_no_background_runs(client) -> None:
-    made = client.post(
-        URL, json={"provider": "openai", "label": "Work", "key": "sk-SECRET"}
-    ).json()
-    got = client.patch(f"{URL}/{made['id']}", json={"background": True})
-    assert (got.status_code, got.json()["error"]["code"]) == (422, "invalid_request")
-    assert got.json()["error"]["message"] == "Only a sign-in has background runs."
-    assert store.get(made["id"]).credential == ApiKey(type="apiKey", key="sk-SECRET")
 
 
 def test_a_sign_in_cannot_take_the_label_of_another_key_of_openai(client) -> None:
@@ -351,7 +334,6 @@ def test_signing_out_ends_the_sign_in_and_keeps_the_account(client) -> None:
             "label": "Home plan",
             "type": "oauth",
             "email": "me@x.test",
-            "background": False,
             "ended": True,
             "signedOut": True,
             "default": False,
@@ -402,13 +384,11 @@ def test_signing_out_a_key_or_one_that_is_not_there_or_not_an_id(client) -> None
 def test_an_ended_sign_in_is_shown_without_a_token_end_and_can_be_changed(
     client,
 ) -> None:
-    gone = ended_of(background=True)
+    gone = ended_of()
     listed = client.get(URL).json()["connections"][0]
     assert listed["ended"] is True and "expiresAt" not in listed
     assert "signedOut" in listed and listed["signedOut"] is False  # OpenAI ended it
-    got = client.patch(
-        f"{URL}/{gone.id}", json={"label": "Renamed", "background": False}
-    )
+    got = client.patch(f"{URL}/{gone.id}", json={"label": "Renamed"})
     assert got.status_code == 200 and got.json()[0]["label"] == "Renamed"
     assert got.json()[0]["ended"] is True  # renaming it does not bring it back
 

@@ -104,6 +104,7 @@ async def reach(
     for var, value in env.items():
         if "\0" in value:
             raise Failure("serverEnv", f"The value of {var} contains a NUL character.")
+    server = mcp.started(server, env)  # now a local server has its address
     where = folder / "mcps" / agent_id / server.cwd if server.cwd else folder
     headers = await headers_of.assemble(server, given, folder)
     more += [v for v in headers.values() if len(v) >= 4]
@@ -213,25 +214,14 @@ async def _hook(
 
 
 def _duplicate_ports(family: Family) -> dict[tuple[str, str], str]:
-    """The harness http servers that use a port another one of the family already uses: they cannot
+    """The harness http servers that fix a port another one of the family already fixes: they cannot
     both listen on it. By (agent id, server id), with what to say."""
-    from protean.runtime.mcp import client as mcp
-
     claimed: dict[int, str] = {}
     found: dict[tuple[str, str], str] = {}
     for agent in walk_agents(family.agents):
         for server in agent.mcps:
-            if (
-                server.managed_by != "harness"
-                or server.transport != "http"
-                or not server.url
-            ):
-                continue
-            try:
-                host, port = mcp.address(server.url)
-            except mcp.Failure:
-                continue  # an address that is not valid is reported when it is reached
-            if not mcp.is_loopback(host):
+            port = server.port  # only a server Protean starts has one
+            if port is None:
                 continue
             if port in claimed:
                 found[(agent.id, server.id)] = (
@@ -289,7 +279,7 @@ async def check(
                 kind="mcp",
                 agent_id=agent_id,
                 item_id=server.id,
-                field="url",
+                field="port",
             )
             results[index] = (
                 {**where, "state": "error", "message": message},

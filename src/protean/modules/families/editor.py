@@ -62,6 +62,9 @@ def defaults() -> Editor:
         new_agent=config.NEW_AGENT,
         new_mcp=config.NEW_MCP,
         new_harness_mcp=config.NEW_HARNESS_MCP,
+        mcp_path=config.MCP_PATH,
+        mcp_scope=config.DEFAULT_MCP_SCOPE,
         new_hook=config.NEW_HOOK,
         hook_events=list(EVENT_NAMES),
+        hook_timeout_seconds=config.HOOK_TIMEOUT,
     )

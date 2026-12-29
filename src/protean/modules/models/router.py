@@ -72,18 +72,14 @@ async def change_key(connection_id: ConnectionId, body: Change) -> list[Public]:
     default. Answers with every connection: making one the default changes another one too."""
     current = store.get(connection_id)
     given = body.model_fields_set
-    ok_for_oauth = {"label", "background", "default", "default_model", "default_effort"}
+    ok_for_oauth = {"label", "default", "default_model", "default_effort"}
     if isinstance(current.credential, OAuth) and given - ok_for_oauth:
         raise AppError(
             422,
             INVALID_REQUEST,
-            "A sign-in has only a label, background runs and the default model to change.",
+            "A sign-in has only a label and the default model to change.",
         )
-    if not isinstance(current.credential, OAuth) and "background" in given:
-        raise AppError(422, INVALID_REQUEST, "Only a sign-in has background runs.")
     credential = current.credential.model_dump(by_alias=True, exclude_none=True)
-    if body.background is not None:
-        credential["background"] = body.background
     if body.key is not None:
         credential["key"] = body.key
     if "base_url" in given:
@@ -193,7 +189,6 @@ async def _signing_in(body: ChatgptSignIn) -> AsyncGenerator[Event]:
     async with contextlib.aclosing(
         chatgpt.sign_in(
             label=body.label,
-            background=body.background,
             reconnect=body.connection_id,
         )
     ) as events:

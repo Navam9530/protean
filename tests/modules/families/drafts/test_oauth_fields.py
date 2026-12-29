@@ -65,7 +65,7 @@ def test_a_harness_http_server_can_have_them_too(client, draft) -> None:
             "managedBy": "harness",
             "transport": "http",
             "command": "npx",
-            "url": "http://127.0.0.1:3000/mcp",
+            "port": 3000,
             "oauth": {},
             "headersHelper": "get-headers",
         }

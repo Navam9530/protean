@@ -78,7 +78,6 @@ def test_the_list_is_in_the_order_they_were_made_and_holds_no_key(client) -> Non
         "type": "oauth",
         "email": "me@x.test",
         "expiresAt": 1765731600,
-        "background": False,
         "ended": False,
         "signedOut": False,
         "default": False,

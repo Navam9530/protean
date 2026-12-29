@@ -15,6 +15,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StrictInt,
     ValidationError,
     ValidationInfo,
@@ -65,7 +66,8 @@ def _repeated(keys: list) -> list[int]:
 
 
 EXTERNAL_MCP = (
-    "external MCP servers cannot set transport, command, args, cwd or serverEnv"
+    "external MCP servers cannot set transport, command, args, cwd, port, path, scope or "
+    "serverEnv"
 )
 
 
@@ -128,7 +130,12 @@ class McpEntry(_Strict):
     cwd: str | None = (
         None  # harness only: the folder mcps/<agent>/<cwd>/ it runs in and ships with
     )
-    url: str | None = Field(default=None, validate_default=True)  # not for stdio
+    url: str | None = Field(default=None, validate_default=True)  # external only
+    # harness http only: a fixed port (without one Protean picks) and the endpoint's path
+    port: StrictInt | None = None
+    path: str | None = None
+    # harness only: who shares a server's process
+    scope: Literal["instance", "chat", "all"] | None = None
     client_headers: list[str] | None = Field(
         default=None, alias="clientHeaders"
     )  # not for stdio
@@ -193,10 +200,48 @@ class McpEntry(_Strict):
         managed, transport = info.data.get("managed_by"), info.data.get("transport")
         if managed == "external" and not v:
             raise ValueError("external MCP servers need a url")
-        if managed == "harness" and transport == "stdio" and v:
-            raise ValueError("stdio MCP servers cannot set url or clientHeaders")
-        if managed == "harness" and transport == "http" and not v:
-            raise ValueError("http MCP servers need a url")
+        if managed == "harness" and v:
+            if transport == "stdio":
+                raise ValueError("stdio MCP servers cannot set url or clientHeaders")
+            raise ValueError(
+                "harness-managed MCP servers have a port and a path, not a url"
+            )
+        return v
+
+    @field_validator("port", "path")
+    @classmethod
+    def _address(cls, v: int | str | None, info: ValidationInfo) -> int | str | None:
+        if v is None:
+            return v
+        if info.data.get("managed_by") == "external":
+            raise ValueError(EXTERNAL_MCP)
+        if info.data.get("transport") == "stdio":
+            raise ValueError("stdio MCP servers have no port or path")
+        return v
+
+    @field_validator("port")
+    @classmethod
+    def _port(cls, v: int | None) -> int | None:
+        if v is not None and not 0 < v < 65536:
+            raise ValueError("must be a port number, 1 to 65535")
+        return v
+
+    @field_validator("path")
+    @classmethod
+    def _path(cls, v: str | None) -> str | None:
+        if v is not None and (not v.startswith("/") or any(c.isspace() for c in v)):
+            raise ValueError("must start with / and have no spaces")
+        return v
+
+    @field_validator("scope")
+    @classmethod
+    def _scope(cls, v: str | None, info: ValidationInfo) -> str | None:
+        if v is not None and info.data.get("managed_by") == "external":
+            raise ValueError(EXTERNAL_MCP)
+        if v not in (None, "all") and info.data.get("port") is not None:
+            raise ValueError(
+                "a fixed port can run only one copy: clear the port, or choose all"
+            )
         return v
 
     @field_validator("client_headers")
@@ -254,6 +299,12 @@ class McpEntry(_Strict):
         return v
 
 
+def local_url(port: int | None, path: str | None) -> str:
+    """The address of an http server Protean runs: on this machine. Without a port (none is fixed,
+    or none is picked yet) it is what stays the same from one start to the next."""
+    return f"http://localhost{f':{port}' if port else ''}{path or config.MCP_PATH}"
+
+
 class Skill(_Strict):
     """A skill of an agent: a folder skills/<agent-id>/<id>/, and the names of the environment
     variables its scripts need (the values are kept in the keys folder, never here)."""
@@ -277,13 +328,15 @@ class Hook(_Strict):
     (`sh -c`). `cwd` is the folder hooks/<agent>/<cwd>/ that the command runs in and that ships
     with the family; a hook without one runs in the family folder. `env` is the names of the
     environment variables the command needs (the values are kept in the keys folder, never here),
-    by the agent and the hook's id."""
+    by the agent and the hook's id. With `wait` the agent takes no next step until the hook has
+    finished."""
 
     id: str
     event: str
     action: str
     cwd: str | None = None
     env: list[str] | None = None
+    wait: StrictBool | None = None
 
     @field_validator("id", "cwd")
     @classmethod

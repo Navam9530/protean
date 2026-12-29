@@ -16,7 +16,7 @@ import type { Hook } from "../types/family";
 import type { Issue } from "../types/issue";
 import KeyValueEditor from "./KeyValueEditor";
 
-const FIELDS = ["id", "event", "action", "cwd", "env"]; // an issue about anything else is about the hook as a whole
+const FIELDS = ["id", "event", "action", "wait", "cwd", "env"]; // an issue about anything else is about the hook as a whole
 
 /** One hook. `issues` are the backend's complaints about it: it opens (and turns red) when one stops a
  * save, and each field they name is marked. */
@@ -26,6 +26,7 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
 }) {
   const focus = useStore((s) => s.focus);
   const events = useStore((s) => s.editor)!.hookEvents; // in the order a run goes through them
+  const minutes = useStore((s) => s.editor)!.hookTimeoutSeconds / 60;
   const [open, setOpen] = useState(startOpen);
   const idField = useIdField(hook.id, (id) => others.includes(id), (id) => onChange({ ...hook, id }), { live: true });
   const row = useRef<HTMLDivElement>(null);
@@ -76,6 +77,12 @@ function HookRow({ hook, others, issues, busy, startOpen, draft, agentId, onChan
             <textarea className={`textarea mono ${mark(at("action")) || (hook.action.trim() ? "" : "todo")}`} style={{ minHeight: 56 }} spellCheck={false}
               placeholder="python3 run.py" value={hook.action} onChange={(e) => onChange({ ...hook, action: e.target.value })} />
             <Issues list={at("action")} />
+          </div>
+          <div className={`field ${mark(at("wait"))}`}>
+            <span className="label">Wait for this hook to finish <InfoTip text={`The agent takes no next step until the hook has finished. A hook still running after ${minutes} minutes is stopped, and the agent carries on. Switched off, the hook runs alongside, with the same limit.`} /></span>
+            <button type="button" role="switch" aria-checked={!!hook.wait} aria-label="Wait for this hook to finish" className="toggle"
+              onClick={() => onChange({ ...hook, wait: hook.wait ? undefined : true })} />
+            <Issues list={at("wait")} />
           </div>
           <div className={`field ${mark(at("cwd"))}`}>
             <label>Folder

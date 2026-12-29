@@ -63,6 +63,7 @@ class Fake:
         mcp_port: int = 0,
         auth_port: int = 0,
         metadata_path: str | None = None,
+        host: str = "127.0.0.1",  # the name the MCP server calls itself
     ) -> None:
         self.dcr, self.cimd, self.pkce = dcr, cimd, pkce
         self.scopes = scopes if scopes is not None else ["read", "write", "admin"]
@@ -99,7 +100,7 @@ class Fake:
         for server in (self.auth_server, self.mcp_server):
             threading.Thread(target=server.serve_forever, daemon=True).start()
         self.issuer = f"http://127.0.0.1:{self.auth_server.server_address[1]}"
-        self.origin = f"http://127.0.0.1:{self.mcp_server.server_address[1]}"
+        self.origin = f"http://{host}:{self.mcp_server.server_address[1]}"
         self.url = f"{self.origin}/mcp"
         self.document = (
             f"{self.issuer}/client.json"  # a client metadata document, when `cimd`
