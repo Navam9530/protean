@@ -18,6 +18,9 @@ DRAFTS_DIR = HOME / "drafts"  # families being built; never deleted automaticall
 FAMILIES_DIR = HOME / "families"
 KEYS_DIR = HOME / "keys"
 CONFIGURATION_DIR = HOME / "configuration"  # this device's runtime settings, by family
+CHATS_DIR = HOME / "chats"  # index.db, and a folder per family with one per chat
+# One Protean per user, whatever its workspace or port, so not under HOME.
+LOCK_FILE = Path("~/.protean/protean.lock").expanduser()
 PROFILE_FILE = HOME / "profile.json"
 PUBLISHED_FILE = HOME / "published.json"  # what was last published, by family name
 GITHUB_TOKEN_FILE = KEYS_DIR / "github.json"
@@ -34,8 +37,6 @@ OPEN_BROWSER = not os.environ.get("PROTEAN_NO_BROWSER")
 ALLOWED_HOSTS = ("localhost", "127.0.0.1")
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
-PING_URL = "/ping"
-PING_RESPONSE = {"app": "protean"}
 
 GITHUB_CLIENT_ID = "Ov23licFzZUlfSOQC8iY"
 GITHUB_SCOPES = ("public_repo",)

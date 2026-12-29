@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 # Every error code the API can return (the `code` field). The UI switches on these strings.
 CORRUPT_FILE = "corrupt_file"
+NEWER_PROTEAN = "newer_protean"  # written by a newer version than this one
 FORBIDDEN_ORIGIN = "forbidden_origin"
 ALREADY_SIGNED_IN = "already_signed_in"
 GITHUB_UNREACHABLE = "github_unreachable"

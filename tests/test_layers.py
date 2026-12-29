@@ -1,6 +1,7 @@
 """The layers of the code and who may import whom, so the structure cannot drift.
 
     core          infrastructure and the person's profile, knows nothing about families
+    chat          chats on disk, in one neutral format
     family        what a family is: model, folder layout, validation, values, this device's settings
     providers     the model providers: the user's keys and sign-ins, and the catalogue
     github        the GitHub API and the user's token
@@ -20,10 +21,11 @@ ROOT = Path(__file__).resolve().parents[1] / "src" / "protean"
 BELOW = {
     "core": set(),
     "family": {"core"},
-    "providers": {"core"},
+    "chat": {"core"},
+    "providers": {"core", "chat"},
     "github": {"core"},
-    "runtime": {"core", "family", "providers"},
-    "modules": {"core", "family", "providers", "github", "runtime"},
+    "runtime": {"core", "chat", "family", "providers"},
+    "modules": {"core", "chat", "family", "providers", "github", "runtime"},
 }
 
 

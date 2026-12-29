@@ -13,7 +13,7 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 
 from protean import config
-from protean.core import network, ports
+from protean.core import instance, network, ports
 from protean.core.errors import install_error_handlers
 from protean.core.logger import setup_logging
 from protean.core.security import install_local_guard
@@ -54,11 +54,6 @@ def create_app() -> FastAPI:
     install_error_handlers(app)
     install_local_guard(app)
 
-    @app.get(config.PING_URL)
-    def ping() -> dict[str, str]:
-        """Lets a second launch recognise a running Protean (see core/ports.py)."""
-        return config.PING_RESPONSE
-
     api = APIRouter(prefix="/api")
     api.include_router(account_router)
     api.include_router(marketplace_router)
@@ -92,11 +87,13 @@ def create_app() -> FastAPI:
 
 def main() -> None:
     setup_logging()
-    running = ports.find_running()
-    if running:
-        log.info("Protean is already running at http://localhost:%s", running)
-        if config.OPEN_BROWSER:
-            webbrowser.open(f"http://localhost:{running}")
+    lock = instance.acquire()  # held until the process ends
+    if lock is None:
+        port = instance.running_port()
+        where = f" at http://localhost:{port}" if port else ""
+        log.info("Protean is already running%s", where)
+        if port and config.OPEN_BROWSER:
+            webbrowser.open(f"http://localhost:{port}")
         return
 
     sock = ports.bind_free()
@@ -109,6 +106,7 @@ def main() -> None:
         )
         sys.exit(1)
     config.PORT = sock.getsockname()[1]  # may differ from the default
+    instance.publish(lock, config.PORT)
     log.info("Protean is running at http://localhost:%s", config.PORT)
     server = uvicorn.Server(
         uvicorn.Config(create_app(), log_level="warning", log_config=None)

@@ -16,6 +16,7 @@ def ensure_workspace() -> None:
     config.FAMILIES_DIR.mkdir(exist_ok=True)
     config.IMPORTS_DIR.mkdir(exist_ok=True)
     config.DRAFTS_DIR.mkdir(exist_ok=True)
+    config.CHATS_DIR.mkdir(exist_ok=True)
     config.KEYS_DIR.mkdir(mode=0o700, exist_ok=True)
     config.KEYS_DIR.chmod(0o700)  # enforce even if it already existed
 
