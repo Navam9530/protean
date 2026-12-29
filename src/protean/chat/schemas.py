@@ -149,19 +149,22 @@ class Listed(CamelModel):
     skills: list[str] = Field(default_factory=list)
 
 
+HarnessKind = Literal[
+    "family",
+    "family_changed",
+    "running",
+    "fork",
+    "job_done",
+    "mcp_down",
+    "mcp_up",
+    "interrupted",
+]
+
+
 class HarnessData(CamelModel):
     """A message Protean added."""
 
-    kind: Literal[
-        "family",
-        "family_changed",
-        "running",
-        "fork",
-        "job_done",
-        "mcp_down",
-        "mcp_up",
-        "interrupted",
-    ]
+    kind: HarnessKind
     content: list[TextBlock]
     listed: Listed | None = None
 

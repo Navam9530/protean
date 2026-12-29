@@ -3,6 +3,8 @@ sub-agents (an agent that has sub-agents has all of them) and Bash."""
 
 from typing import Any
 
+from protean.providers.adapter import PDF
+
 Tool = dict[str, Any]  # {"name", "description", "input_schema" (JSON Schema)}
 
 
@@ -98,10 +100,32 @@ AGENT_TOOLS: tuple[Tool, ...] = (
     _tool("cancel_job", "Stop a background job.", "job_id", job_id=_JOB),
 )
 
-BASH: Tool = _tool(
-    "bash",
-    "Run a shell command in the family folder and return what it printed and its exit status. "
-    "A command that runs longer than the time limit is stopped.",
-    "command",
-    command=_text("The command, as it would be typed in a shell."),
-)
+_PICTURES = {
+    "image/png": "PNG",
+    "image/jpeg": "JPEG",
+    "image/gif": "GIF",
+    "image/webp": "WebP",
+}
+
+
+def bash(takes: frozenset[str]) -> Tool:
+    """The bash tool, for a model that can be sent the images and documents in `takes`."""
+    text = (
+        "Run a command with bash and return what it printed and its exit code. Each command starts "
+        "a new shell in your home directory (~): `cd` and exported variables do not carry over. A "
+        "command that runs longer than the time limit is stopped."
+    )
+    pictures = [name for kind, name in _PICTURES.items() if kind in takes]
+    files = (
+        [f"{', '.join(pictures[:-1])} and {pictures[-1]} images"] if pictures else []
+    )
+    if PDF in takes:
+        files.append("PDF files")
+    if files:
+        text += f" You can read {', and '.join(files)}, by running `cat` on the file."
+    return _tool(
+        "bash",
+        text,
+        "command",
+        command=_text("The command, as it would be typed in a shell."),
+    )

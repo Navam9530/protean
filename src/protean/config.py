@@ -103,6 +103,25 @@ UNKNOWN_MODEL_OUTPUT = (
 )
 TOOL_OUTPUT_CHARS = 30_000  # of one tool result a model is sent: its head and its tail
 
+# Running a family (runtime/, modules/chats).
+OUTPUT_LIMIT = 5_000_000  # bytes of one command's output kept: its head and its tail
+MEDIA_LIMIT = 5_000_000  # an image or PDF larger than this is not given to a model
+DRAIN_SECONDS = 0.2  # after a command's shell exits, for what is still in the pipes
+SKILL_MD_READ_BYTES = 64_000  # of a SKILL.md, read for its front matter and first line
+TITLE_CHARS = 60  # of a chat's first message, its title
+PAGE_SIZE = 50  # entries of an agent's history sent at a time
+MESSAGE_CHARS = 1_000_000  # the longest message a person can send
+CHAT_UNLOAD_SECONDS = 600  # a chat nobody is using or watching is closed after this
+# What a viewer of a chat is sent.
+EVENT_QUEUE = 2000  # events a slow viewer may fall behind before its stream is closed
+HEARTBEAT_SECONDS = 15
+DELTA_SECONDS = 0.05  # the model's text goes out in batches this far apart
+TOOL_OUTPUT_SECONDS = 0.1  # and a running command's output
+LIVE_OUTPUT_CHARS = (
+    10_000  # of a running command's output, sent at a time and on reconnect
+)
+SHUTDOWN_SECONDS = 5  # open streams are cut this long after Protean is told to stop
+
 # What a new thing is until the person changes it: the editor copies these, it has none of its own.
 ROOT_AGENT = {
     "id": "root",

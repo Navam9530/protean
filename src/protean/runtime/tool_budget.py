@@ -15,6 +15,7 @@ from protean.family.issue import Issue
 from protean.family.schemas import Agent, Family, McpEntry, walk_agents
 from protean.providers import connections as connections_store
 from protean.providers import token_count
+from protean.providers.adapter import takes
 from protean.runtime import agent_info, builtin_tools
 
 Listed = dict[
@@ -34,13 +35,15 @@ def _served(server: McpEntry, tool) -> dict:
     }
 
 
-def definitions(agent: Agent, bash: bool, listed: Listed) -> list[dict]:
-    """Every tool `agent` is given."""
+def definitions(
+    agent: Agent, bash: bool, listed: Listed, takes: frozenset[str] = frozenset()
+) -> list[dict]:
+    """Every tool `agent` is given; `takes` are the images and documents its model can be sent."""
     found: list[dict] = []
     if agent.sub_agents:
         found += builtin_tools.AGENT_TOOLS
     if bash:
-        found.append(builtin_tools.BASH)
+        found.append(builtin_tools.bash(takes))
     for server in agent.mcps:
         off = set(server.disabled_tools or [])
         found += [
@@ -60,8 +63,11 @@ async def check(family: Family, name: str, listed: Listed) -> AsyncGenerator[Eve
         cfg = settings_store.read("draft", name, agent.id)
         has_skills = bool(agent.skills)
         bash = agent_info.bash_on(cfg, has_skills=has_skills)
-        if tools := definitions(agent, bash, listed):
-            info = agent_info.resolve(agent.id, cfg, has_skills=has_skills)
+        info = agent_info.resolve(agent.id, cfg, has_skills=has_skills)
+        sees = frozenset()
+        if info.connection_id and info.model:  # set: the save checked
+            sees = takes(connections_store.get(info.connection_id), info.model)
+        if tools := definitions(agent, bash, listed, sees):
             agents.append((agent, agent_info.budget_pct(cfg), info, tools))
 
     asked: dict[tuple, asyncio.Task] = {}  # agents with the same tools are counted once

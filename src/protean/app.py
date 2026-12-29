@@ -1,6 +1,7 @@
 """Application factory and CLI entry point (`protean`)."""
 
 import logging
+import socket
 import sys
 import threading
 import webbrowser
@@ -19,6 +20,7 @@ from protean.core.logger import setup_logging
 from protean.core.security import install_local_guard
 from protean.core.storage import ensure_workspace
 from protean.modules.account.router import router as account_router
+from protean.modules.chats.router import router as chats_router
 from protean.modules.families.drafts_router import router as drafts_router
 from protean.modules.families.router import router as families_router
 from protean.modules.items.router import router as items_router
@@ -26,6 +28,7 @@ from protean.modules.marketplace.router import router as marketplace_router
 from protean.modules.models.router import router as models_router
 from protean.modules.publish.router import router as publish_router
 from protean.providers import clients
+from protean.runtime import loop
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +43,7 @@ async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
             0.5, webbrowser.open, args=[f"http://localhost:{config.PORT}"]
         ).start()
     yield
+    await loop.shutdown()  # agents stop and say so, then the chats close
     await network.close()
     await clients.close()
 
@@ -64,6 +68,7 @@ def create_app() -> FastAPI:
     api.include_router(publish_router)
     api.include_router(items_router)
     api.include_router(models_router)
+    api.include_router(chats_router)
     app.include_router(api)
 
     if (WEB_DIST / "index.html").exists():  # built UI shipped inside the package
@@ -85,6 +90,26 @@ def create_app() -> FastAPI:
             return response
 
     return app
+
+
+class _Server(uvicorn.Server):
+    async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+        # agents first: uvicorn waits for open streams, and theirs end with them
+        await loop.shutdown()
+        await super().shutdown(sockets)
+
+
+def server(app: FastAPI) -> uvicorn.Server:
+    """How Protean is served."""
+    return _Server(
+        uvicorn.Config(
+            app,
+            log_level="warning",
+            log_config=None,
+            # whatever is still open then (a sign-in waiting for a browser) is cut
+            timeout_graceful_shutdown=config.SHUTDOWN_SECONDS,
+        )
+    )
 
 
 def main() -> None:
@@ -110,10 +135,7 @@ def main() -> None:
     config.PORT = sock.getsockname()[1]  # may differ from the default
     instance.publish(lock, config.PORT)
     log.info("Protean is running at http://localhost:%s", config.PORT)
-    server = uvicorn.Server(
-        uvicorn.Config(create_app(), log_level="warning", log_config=None)
-    )
     try:
-        server.run(sockets=[sock])
+        server(create_app()).run(sockets=[sock])
     except KeyboardInterrupt:
         log.info("Protean stopped")

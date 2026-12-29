@@ -30,6 +30,7 @@ from protean.providers.adapter import (
     Target,
     TextDelta,
     ThinkingDelta,
+    ToolDelta,
     ToolStart,
     UsageSeen,
     cut_off,
@@ -74,6 +75,12 @@ class Try:
         self.clock = time.monotonic()
         self.first: float | None = None  # when the first of the reply arrived
         self.text: dict[int, str] = {}  # text still streaming, by block
+        self.thinking: dict[
+            int, str
+        ] = {}  # these two are for the screen only: what is not
+        self.calls: dict[
+            int, tuple[str, str, str]
+        ] = {}  # whole yet (id, name, arguments)
         self.blocks: dict[int, ReplyBlock] = {}
         self.usage = Usage()
         self.stopped: Stopped | None = None
@@ -86,6 +93,13 @@ class Try:
         match event:
             case TextDelta(index=index, text=text):
                 self.text[index] = self.text.get(index, "") + text
+            case ThinkingDelta(index=index, text=text):
+                self.thinking[index] = self.thinking.get(index, "") + text
+            case ToolStart(index=index, call_id=call_id, name=name):
+                self.calls[index] = (call_id, name, "")
+            case ToolDelta(index=index, text=text):
+                call_id, name, args = self.calls.get(index, ("", "", ""))
+                self.calls[index] = (call_id, name, args + text)
             case Block(index=index, block=block):
                 self.blocks[index] = block
             case UsageSeen(usage=usage):

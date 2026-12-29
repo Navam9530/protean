@@ -70,9 +70,10 @@ def body(route: Any, call: int = -1) -> dict:
 
 
 class Scripted(Adapter):
-    """Plays one script for each try: its events, then the error if it ends in one."""
+    """Plays one script for each try: its events, pausing for each number, then the error if it
+    ends in one."""
 
-    def __init__(self, *tries: Sequence[Event | ProviderError]) -> None:
+    def __init__(self, *tries: Sequence[Event | ProviderError | float]) -> None:
         self.tries = list(tries)
         self.requests: list[Request] = []
 
@@ -81,4 +82,7 @@ class Scripted(Adapter):
         for item in self.tries.pop(0):
             if isinstance(item, ProviderError):
                 raise item
-            yield item
+            if isinstance(item, int | float):
+                await asyncio.sleep(item)
+            else:
+                yield item

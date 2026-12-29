@@ -1,0 +1,173 @@
+"""The chats that are running or being watched, held in memory by the runtime, never by an HTTP
+request: each agent's waiting messages, its task, what it is saying and running right now, and
+whoever is watching. Closing a viewer's stream ends only its viewing."""
+
+import asyncio
+import sqlite3
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from protean import config
+from protean.chat import chats, index, store
+from protean.chat.schemas import EntryData
+from protean.core.errors import NOT_FOUND, AppError
+from protean.family.schemas import read_family
+from protean.providers.generate import Try
+from protean.runtime.bash import Command
+
+ROOT = "root"
+
+
+@dataclass(frozen=True)
+class Queued:
+    """A message not delivered yet."""
+
+    id: str
+    text: str
+
+
+class Viewer:
+    """Someone watching an agent: events wait here until their stream sends them."""
+
+    def __init__(self) -> None:
+        self.events: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(config.EVENT_QUEUE)
+        self.behind = False  # too slow: its stream is closed, to be opened again
+
+    def send(self, event: str, data: Any) -> None:
+        try:
+            self.events.put_nowait((event, data))
+        except asyncio.QueueFull:
+            self.behind = True
+
+
+@dataclass
+class Running:
+    """A tool call that is running."""
+
+    call_id: str
+    name: str
+    args: dict[str, Any]
+    command: Command | None = None
+
+
+@dataclass
+class LiveAgent:
+    name: str
+    template: str | None  # None for the root, which follows the family's current root
+    queue: list[Queued] = field(default_factory=list)
+    task: asyncio.Task | None = None
+    state: str = "idle"  # "active" while its model answers, "waiting" on a tool call
+    reply: Try | None = None
+    tools: dict[str, Running] = field(default_factory=dict)
+    viewers: set[Viewer] = field(default_factory=set)
+    note: str = ""  # what to tell it if its task is cancelled
+
+    def publish(self, event: str, data: Any = None) -> None:
+        for viewer in self.viewers:
+            viewer.send(event, data)
+
+    def set_state(self, state: str) -> None:
+        if state != self.state:
+            self.state = state
+            self.publish("state", state)
+
+
+@dataclass
+class LiveChat:
+    id: str
+    family: str
+    folder: Path
+    db: sqlite3.Connection
+    agents: dict[str, LiveAgent] = field(default_factory=dict)
+    unloading: asyncio.TimerHandle | None = None
+
+    def agent(self, name: str) -> LiveAgent:
+        if name not in self.agents:
+            row = store.agent(self.db, name)
+            if row is None:
+                raise AppError(404, NOT_FOUND, f"This chat has no agent “{name}”.")
+            template = None if name == ROOT else row.template
+            self.agents[name] = LiveAgent(name, template)
+        return self.agents[name]
+
+    def record(self, agent: LiveAgent, turn: int, data: EntryData) -> None:
+        """Write one entry and show it."""
+        agent.publish("entry", store.append(self.db, agent.name, turn, data))
+
+    @property
+    def busy(self) -> bool:
+        return any(a.task or a.viewers for a in self.agents.values())
+
+
+_chats: dict[str, LiveChat] = {}
+_index: sqlite3.Connection | None = None
+
+
+def index_db() -> sqlite3.Connection:
+    global _index
+    if _index is None:
+        _index = index.open_index()
+    return _index
+
+
+def loaded() -> list[LiveChat]:
+    return list(_chats.values())
+
+
+def load(chat_id: str) -> LiveChat:
+    """The chat, opened if it was not."""
+    if chat := _chats.get(chat_id):
+        rest(chat)  # the quiet while starts again
+        return chat
+    found = index.get(index_db(), chat_id)
+    if found is None:
+        raise AppError(404, NOT_FOUND, "There is no chat with that id.")
+    folder = chats.folder(found.family, found.id)
+    chat = _chats[chat_id] = LiveChat(
+        found.id, found.family, folder, store.open_chat(folder)
+    )
+    rest(chat)
+    return chat
+
+
+def create(family: str, title: str) -> LiveChat:
+    """A new chat of a saved family."""
+    folder = config.FAMILIES_DIR / family
+    if not (folder / "family.json").is_file():
+        raise AppError(404, NOT_FOUND, f"There is no saved family named “{family}”.")
+    root = read_family(folder).agents
+    return load(chats.create(index_db(), family, root.id, title).id)
+
+
+def rest(chat: LiveChat) -> None:
+    """Close the chat after a quiet while, unless something uses or watches it meanwhile."""
+    _keep(chat)
+    if not chat.busy:
+        loop = asyncio.get_running_loop()
+        chat.unloading = loop.call_later(config.CHAT_UNLOAD_SECONDS, _unload, chat.id)
+
+
+def _keep(chat: LiveChat) -> None:
+    if chat.unloading:
+        chat.unloading.cancel()
+        chat.unloading = None
+
+
+def _unload(chat_id: str) -> None:
+    chat = _chats.get(chat_id)
+    if chat and not chat.busy:
+        del _chats[chat_id]
+        chat.db.close()
+
+
+def close_all() -> None:
+    """Close every chat and the index (their agents have been stopped)."""
+    global _index
+    for chat in _chats.values():
+        _keep(chat)
+        chat.db.close()
+    _chats.clear()
+    if _index:
+        _index.close()
+        _index = None

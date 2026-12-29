@@ -10,6 +10,7 @@ import json
 import logging
 import sqlite3
 import time
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -172,6 +173,30 @@ def page(
         [*args, limit],
     ).fetchall()
     return [_entry(row) for row in reversed(rows)]
+
+
+def entry(db: sqlite3.Connection, seq: int) -> Entry | None:
+    row = db.execute("SELECT * FROM entries WHERE seq = ?", (seq,)).fetchone()
+    return _entry(row) if row else None
+
+
+def last_turn(db: sqlite3.Connection, agent: str) -> int:
+    """The number of the agent's latest turn, 0 before its first (a fork goes on from its
+    source's)."""
+    where, args = _history(db, agent)
+    row = db.execute(f"SELECT max(turn) FROM entries WHERE {where}", args).fetchone()
+    return row[0] or 0
+
+
+def latest(db: sqlite3.Connection, agent: str, types: Sequence[str]) -> Iterator[Entry]:
+    """The agent's entries of these types, the newest first."""
+    where, args = _history(db, agent)
+    marks = ", ".join("?" for _ in types)
+    rows = db.execute(
+        f"SELECT * FROM entries WHERE {where} AND type IN ({marks}) ORDER BY seq DESC",
+        [*args, *types],
+    )
+    return (_entry(row) for row in rows)
 
 
 def context(db: sqlite3.Connection, agent: str) -> Context:

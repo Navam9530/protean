@@ -25,6 +25,20 @@ def _signal_group(proc: asyncio.subprocess.Process, sig: signal.Signals) -> None
         os.killpg(proc.pid, sig)
 
 
+async def start(command: list[str], **streams) -> asyncio.subprocess.Process:
+    """Start `command` in its own session, so that `stop` ends it and everything it started."""
+    proc = await asyncio.create_subprocess_exec(
+        *command, start_new_session=True, **streams
+    )
+    _live.add(proc)
+    return proc
+
+
+def forget(proc: asyncio.subprocess.Process) -> None:
+    """It ended by itself: what it left running (`docker compose up -d`) stays."""
+    _live.discard(proc)
+
+
 async def stop(proc: asyncio.subprocess.Process) -> None:
     """Stop the program and everything it started."""
     _signal_group(proc, signal.SIGTERM)
@@ -56,17 +70,15 @@ async def running(
     stderr together). stdin is closed, so a program that wants to ask something fails at once
     instead of waiting for an answer."""
     tail: deque[str] = deque(maxlen=config.STDERR_LINES)
-    proc = await asyncio.create_subprocess_exec(
-        *command,
+    proc = await start(
+        command,
         cwd=cwd,
         env=env,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
-        start_new_session=True,
     )
     assert proc.stdout
-    _live.add(proc)
     reader = asyncio.create_task(_read(proc.stdout, tail))
     try:
         yield proc, tail
