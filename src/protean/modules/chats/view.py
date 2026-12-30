@@ -88,8 +88,9 @@ def running(tool: live.Running) -> dict[str, Any]:
     }
 
 
-def queued(messages: list[live.Queued]) -> list[dict[str, str]]:
-    return [{"id": m.id, "text": m.text} for m in messages]
+def queued(waiting: list[live.Queued]) -> list[dict[str, str]]:
+    """The messages not delivered yet; notes of what finished are not shown."""
+    return [{"id": m.id, "text": m.text} for m in waiting if m.note is None]
 
 
 def event(name: str, data: Any) -> dict[str, Any]:

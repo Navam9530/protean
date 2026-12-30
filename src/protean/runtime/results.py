@@ -1,7 +1,7 @@
 """What a tool call gives, whichever tool it was, and the images and PDFs in it."""
 
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import Any, Literal
 
 from protean import config
 from protean.providers.adapter import PDF
@@ -13,6 +13,9 @@ class Outcome:
     status: Literal["ok", "error", "interrupted"]
     exit_code: int | None = None
     media: tuple[tuple[str, bytes], ...] = ()  # each one's type and bytes
+    detail: dict[str, Any] = field(
+        default_factory=dict
+    )  # the job or instance it was about
 
 
 def media_type(data: bytes | bytearray) -> str | None:

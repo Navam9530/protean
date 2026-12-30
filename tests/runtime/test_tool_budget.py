@@ -44,17 +44,7 @@ def test_an_agent_is_given_its_own_tools_and_its_servers(home) -> None:
     lead = FAMILY.agents
     listed = {("lead", "docs"): [Described(n, "", {}) for n in ("find", "drop")]}
     names = [t["name"] for t in tool_budget.definitions(lead, True, listed)]
-    assert names == [
-        "spawn",
-        "fork",
-        "resume",
-        "list_agents",
-        "release",
-        "check_job",
-        "cancel_job",
-        "bash",
-        "docs__search",
-    ]
+    assert names == ["create", "resume", "bash", "get_state", "stop", "docs__search"]
 
 
 def test_tools_that_fit_pass_and_an_estimate_is_said(home) -> None:

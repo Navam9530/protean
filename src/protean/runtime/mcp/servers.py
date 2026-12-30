@@ -235,6 +235,15 @@ def _later(closing: Any) -> None:
     task.add_done_callback(_closing.discard)
 
 
+async def release_instance(chat_id: str, instance: str) -> None:
+    """An instance is gone: the servers it had to itself (scope `instance`) are closed."""
+    owner = f"{chat_id}/{instance}"
+    gone = [_servers.pop(key) for key in list(_servers) if key[3] == owner]
+    for key in [key for key in _users if key[3] == owner]:
+        del _users[key]
+    await asyncio.gather(*(s.close() for s in gone))
+
+
 def release_later(chat_id: str) -> None:
     _later(release(chat_id))
 

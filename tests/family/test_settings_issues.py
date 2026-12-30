@@ -2,6 +2,7 @@
 
 from protean.family import settings as settings_store
 from protean.family.settings import AgentConfig
+from protean.providers import catalogue
 from protean.providers import connections as connections_store
 from protean.providers.schemas import ApiKey, Connection
 from protean.runtime import agent_info
@@ -99,3 +100,18 @@ def test_numbers_out_of_range_are_issues_on_their_fields(home) -> None:
         "maxBackgroundInstances",
         "bashTimeoutSeconds",
     }
+
+
+def test_a_model_that_cannot_call_tools_is_an_error_where_tools_are_given(
+    home, monkeypatch
+) -> None:
+    default_connection()
+    known = catalogue.find("anthropic", "claude-fable-5-2")
+    assert known
+    monkeypatch.setattr(
+        catalogue, "find", lambda *_: known.model_copy(update={"tools": False})
+    )
+    write("builder", AgentConfig(bash=False))  # nothing left that needs tools
+    found = agent_info.issues("draft", "navam_crew", FAMILY)
+    assert [(i.agent_id, i.field) for i in found] == [("lead", "model")]
+    assert "cannot call tools" in found[0].message

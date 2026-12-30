@@ -9,8 +9,9 @@ import type { McpEntry } from "../types/family";
 const ALIAS = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** What a tool takes, shown when its name is hovered. It is fixed to the window, not placed in the list,
- * which scrolls and would cut it off. */
-function Hint({ tool, at }: { tool: ToolOut; at: DOMRect }) {
+ * which scrolls and would cut it off. A required parameter is starred, or with `optional` the others are
+ * said to be optional. */
+export function Hint({ tool, at, optional = false }: { tool: ToolOut; at: DOMRect; optional?: boolean }) {
   const width = 300;
   const left = Math.max(8, Math.min(at.left, window.innerWidth - width - 8));
   const below = at.bottom + 4;
@@ -24,7 +25,8 @@ function Hint({ tool, at }: { tool: ToolOut; at: DOMRect }) {
         ? <p className="none">Takes no parameters.</p>
         : tool.params.map((p) => (
           <div className="param" key={p.name}>
-            <code>{p.name}</code>{p.required && <b title="required"> *</b>}{p.type && <span className="ty"> {p.type}</span>}
+            <code>{p.name}</code>{!optional && p.required && <b title="required"> *</b>}{p.type && <span className="ty"> {p.type}</span>}
+            {optional && !p.required && <span className="ty"> optional</span>}
             {p.description && <div className="pd">{p.description}</div>}
           </div>
         ))}

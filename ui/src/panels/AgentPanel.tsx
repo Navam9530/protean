@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Trash2, X } from "lucide-react";
+import { Trash2, Wrench, X } from "lucide-react";
 import { useStore } from "../state/store";
 import { ID_RULE, useIdField } from "../state/useIdField";
 import { findAgent, walk } from "../state/tree";
@@ -14,6 +14,7 @@ import InfoTip from "../components/InfoTip";
 import Issues from "../components/Issues";
 import Req from "../components/Req";
 import ResizeHandle from "../components/ResizeHandle";
+import ToolsDialog from "./ToolsDialog";
 import HooksEditor from "./HooksEditor";
 import McpEditor from "./McpEditor";
 import SkillRow from "./SkillRow";
@@ -45,6 +46,7 @@ export default function AgentPanel() {
   const [promptTab, setPromptTab] = useState<"main" | "summary">("main");
   const idField = useIdField(agent?.id ?? "", (id) => !!draft && !!findAgent(draft.agents, id), (id) => { if (agent) renameAgentId(agent.id, id); });
   const [confirm, setConfirm] = useState(false);
+  const [tools, setTools] = useState(false);
   useEffect(() => { // a click on a problem in the save dialog
     if (!focus || focus.agentId !== selectedId) return;
     setTab(tabOf(focus));
@@ -92,15 +94,20 @@ export default function AgentPanel() {
     <aside className="panel">
       <ResizeHandle menu="panel" edge="left" label="Resize the panel" />
       <div className="tabs">
-        {tabs.map(([k, label, n]) => {
-          const level = levelOf(k);
-          return (
-            <button key={k} className={`tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>
-              {label}{n ? <span className="count">{n}</span> : null}{level && <span className={`dot ${level}`} />}
-            </button>
-          );
-        })}
-        <button className="btn ghost icon tabs-close" title="Close" aria-label="Close" onClick={() => select(null)}><X size={16} /></button>
+        <div className="tabs-list">
+          {tabs.map(([k, label, n]) => {
+            const level = levelOf(k);
+            return (
+              <button key={k} className={`tab ${tab === k ? "on" : ""}`} onClick={() => setTab(k)}>
+                {label}{n ? <span className="count">{n}</span> : null}{level && <span className={`dot ${level}`} />}
+              </button>
+            );
+          })}
+        </div>
+        <div className="tabs-actions">
+          <button className="btn ghost icon" title="Reveal tools" aria-label="Reveal tools" onClick={() => setTools(true)}><Wrench size={15} /></button>
+          <button className="btn ghost icon" title="Close" aria-label="Close" onClick={() => select(null)}><X size={16} /></button>
+        </div>
       </div>
 
       <div className="panel-body">
@@ -233,6 +240,7 @@ export default function AgentPanel() {
           This can’t be undone.
         </ConfirmDialog>
       )}
+      {tools && <ToolsDialog draft={draft.name} agent={agent} onClose={() => setTools(false)} />}
     </aside>
   );
 }

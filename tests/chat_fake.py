@@ -1,12 +1,24 @@
 """Driving chats through the API in tests: the model's scripted replies, and what a test asks."""
 
+import asyncio
 import time
+from collections import defaultdict
+from collections.abc import AsyncIterator
 
 from fastapi.testclient import TestClient
 from helpers import read_stream
 
 from protean.chat.schemas import TextBlock, ToolCallBlock
-from protean.providers.adapter import Block, Stop, Stopped, TextDelta
+from protean.providers.adapter import (
+    Adapter,
+    Block,
+    Event,
+    ProviderError,
+    Request,
+    Stop,
+    Stopped,
+    TextDelta,
+)
 
 FAMILY = "me_crew"
 
@@ -29,6 +41,28 @@ def calls(*commands: str, stop: Stop = "tool_use") -> list:
     return uses(*(("bash", {"command": c}) for c in commands), stop=stop)
 
 
+class Cast(Adapter):
+    """The models of a family's agents: each agent's tries are scripted by its system prompt, as
+    several ask at once. A number in a script is a pause, in seconds."""
+
+    def __init__(self) -> None:
+        self.tries: dict[str, list] = defaultdict(list)
+        self.requests: list[Request] = []
+
+    def asked(self, system: str) -> list[Request]:
+        return [r for r in self.requests if r.system == system]
+
+    async def stream(self, request: Request) -> AsyncIterator[Event]:
+        self.requests.append(request)
+        for item in self.tries[request.system].pop(0):
+            if isinstance(item, ProviderError):
+                raise item
+            if isinstance(item, int | float):
+                await asyncio.sleep(item)
+            else:
+                yield item
+
+
 def start(client: TestClient, text: str = "do it") -> str:
     made = client.post(f"/api/families/{FAMILY}/chats", json={"text": text})
     assert made.status_code == 201, made.text
@@ -48,12 +82,15 @@ def watch(client: TestClient, chat: str) -> list:
         return read_stream(response, None)
 
 
-def entries(client: TestClient, chat: str) -> list[dict]:
-    return client.get(f"/api/chats/{chat}/agents/root/entries").json()["entries"]
+def entries(client: TestClient, chat: str, agent: str = "root") -> list[dict]:
+    got = client.get(f"/api/chats/{chat}/agents/{agent}/entries", params={"limit": 200})
+    assert got.status_code == 200, got.text
+    return got.json()["entries"]
 
 
-def results(client: TestClient, chat: str) -> list[dict]:
-    return [e["data"] for e in entries(client, chat) if e["type"] == "tool_result"]
+def results(client: TestClient, chat: str, agent: str = "root") -> list[dict]:
+    found = entries(client, chat, agent)
+    return [e["data"] for e in found if e["type"] == "tool_result"]
 
 
 def kinds(found: list[dict]) -> list[str]:

@@ -10,7 +10,7 @@ from protean.family import settings as settings_store
 from protean.family import skills as skill_files
 from protean.family import values
 from protean.family.folder import read_prompts
-from protean.family.schemas import read_family, walk_agents
+from protean.family.schemas import Agent, read_family, walk_agents
 from protean.family.skills import SkillInfo
 from protean.providers import connections
 from protean.providers.adapter import Target
@@ -31,6 +31,7 @@ class Setup:
     servers: tuple[servers.Spec, ...]  # its MCP servers
     mcp_timeouts: dict[str, int]  # seconds a tool call gets, where not the default
     hooks: HookSet
+    sub_agents: tuple[Agent, ...] = ()
 
     def server(self, server_id: str) -> servers.Spec | None:
         return next((s for s in self.servers if s.entry.id == server_id), None)
@@ -96,4 +97,5 @@ def load(family: str, template: str | None) -> Setup:
         hooks=HookSet(
             agent.id, folder, tuple(agent.hooks), held.hooks.get(agent.id, {})
         ),
+        sub_agents=tuple(agent.sub_agents),
     )

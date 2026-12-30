@@ -48,7 +48,8 @@ def test_a_chat_starts_with_the_prompt_and_tools_and_records_the_reply(
         f"/api/chats/{chat}/snapshots/{found[0]['data']['hash']}"
     ).json()
     assert snapshot["system"] == "You lead."
-    assert [t["name"] for t in snapshot["tools"]] == ["bash"]
+    # the root is persistent: its commands may run in the background
+    assert [t["name"] for t in snapshot["tools"]] == ["bash", "get_state", "stop"]
     request = model.requests[0]
     assert request.system == "You lead." and request.target.model == "claude-fable-5-2"
     assert request.turns == [
@@ -282,9 +283,8 @@ def test_bash_turned_off_meanwhile_is_not_run(
     )
     assert result["content"][0]["text"] == "Bash is turned off for this agent."
     assert not (Path.home() / "made").exists()
-    assert [t.name for t in model.requests[-1].tools] == [
-        "bash"
-    ]  # what it was told stays
+    told = [t.name for t in model.requests[-1].tools]
+    assert told == ["bash", "get_state", "stop"]  # what it was told stays
 
 
 def test_skills_are_listed_first_and_changes_announced(

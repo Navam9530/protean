@@ -14,13 +14,16 @@ from protean.runtime import loop
 
 @pytest.fixture
 def family(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A saved family with a default model; commands run in a home of the test's own."""
+    """A saved family of one agent with a default model; commands run in a home of the test's
+    own."""
     home = tmp_path / "user"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     folder = config.FAMILIES_DIR / FAMILY
     (folder / "prompts").mkdir(parents=True)
-    (folder / "family.json").write_text(json.dumps(family_doc()))
+    doc = family_doc()
+    doc["agents"]["sub-agents"] = []
+    (folder / "family.json").write_text(json.dumps(doc))
     (folder / "prompts" / "lead.md").write_text("You lead.\n")
     add_default_model()
     return folder

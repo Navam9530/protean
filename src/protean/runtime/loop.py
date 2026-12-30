@@ -1,6 +1,10 @@
-"""An agent's loop. A turn starts when a message wakes it, and ends when a reply calls no tool, or
-when it is stopped or fails. A message that arrives meanwhile is read at the next step: after the
-reply and all its tool results. Each entry is written as soon as it is whole.
+"""An agent's loop. A turn starts when a message, or a note that something it started has finished,
+wakes it, and ends when a reply calls no tool, or when it is stopped or fails. What arrives
+meanwhile is read at the next step: after the reply and all its tool results. Each entry is written
+as soon as it is whole.
+
+A sub-agent runs the same loop in a task of its own. Its last reply goes to its parent: as the
+result of the call that waits for it, otherwise as a note that wakes the parent.
 
 The family's hooks hear what happens here (see hooks.py), and its MCP servers are used here: their
 tools are listed for an agent's first turn, and one that cannot be used is said to the agent.
@@ -12,7 +16,7 @@ import logging
 import time
 import uuid
 from collections.abc import Callable, Hashable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from protean import config
@@ -21,6 +25,7 @@ from protean.chat.schemas import (
     AssistantData,
     EntryData,
     ErrorInfo,
+    HarnessData,
     MediaBlock,
     ModelRef,
     TextBlock,
@@ -43,7 +48,16 @@ from protean.providers.adapter import (
 )
 from protean.providers.generate import Try, generate
 from protean.providers.history import build_request
-from protean.runtime import agent_setup, bash, context, hooks, live
+from protean.runtime import (
+    agent_setup,
+    bash,
+    builtin_tools,
+    context,
+    hooks,
+    jobs,
+    live,
+    subagents,
+)
 from protean.runtime.environment import child_env
 from protean.runtime.mcp import servers
 from protean.runtime.mcp import tools as mcp_tools
@@ -53,6 +67,8 @@ from protean.runtime.results import Outcome
 log = logging.getLogger(__name__)
 
 NOT_RUN = "Not run: your reply was cut off at the output limit. Make the call again."
+NO_REPLY = Outcome("It was stopped before it replied.", "interrupted")
+TRY_BACKGROUND = "For a command that needs longer, run it with `background`."
 REASONS = {  # a reply's stop -> the reason its turn ended, as hooks are told it
     "end_turn": "naturalEnd",
     "tool_use": "naturalEnd",
@@ -65,48 +81,44 @@ REASONS = {  # a reply's stop -> the reason its turn ended, as hooks are told it
 
 def send(chat: live.LiveChat, text: str) -> live.Queued:
     """A message of the person's to the root, delivered at once if it is idle."""
-    agent = chat.agent(live.ROOT)
     message = live.Queued(uuid.uuid4().hex, text)
-    agent.queue.append(message)
-    _show_queue(agent)
-    if agent.task is None:
-        _start(chat, agent)
+    _give(chat, chat.agent(live.ROOT), message)
     return message
 
 
 def unsend(chat: live.LiveChat, message_id: str) -> bool:
-    """Take back a message that is still waiting."""
-    for agent in chat.agents.values():
-        for message in agent.queue:
-            if message.id == message_id:
-                agent.queue.remove(message)
-                _show_queue(agent)
-                return True
+    """Take back a message of the person's that is still waiting."""
+    if not (root := chat.agents.get(live.ROOT)):
+        return False
+    for message in root.queue:
+        if message.id == message_id and message.note is None:
+            root.queue.remove(message)
+            _show_queue(root)
+            return True
     return False
 
 
 async def stop(
     chat: live.LiveChat, note: str = context.STOPPED, reason: str = "stopped"
 ) -> list[live.Queued]:
-    """Stop everything the chat is doing; returns the messages that were still waiting. What is
-    whole stays, and each agent that was running is told (`note`). Its agents end (`agentEnd`
-    hears `reason`) and its MCP servers close."""
+    """Stop everything the chat is doing; returns the person's messages that were still waiting.
+    What is whole stays, each agent that was running is told (`note`), and each parent hears what
+    of its own was stopped. Temporary instances are released. The agents end (`agentEnd` hears
+    `reason`) and the MCP servers close."""
+    why = (
+        "was stopped with the chat."
+        if reason == "stopped"
+        else "was cut off when Protean closed."
+    )
     returned: list[live.Queued] = []
-    stopping = []
-    for agent in list(chat.agents.values()):
-        returned += agent.queue
-        agent.queue = []
-        _show_queue(agent)
-        if agent.task and not agent.task.done():
-            if (
-                not agent.task.cancelling()
-            ):  # once: twice would cut its cleaning up short
-                agent.note = note
-                agent.task.cancel()
-            stopping.append(agent.task)
-    if stopping:
-        await asyncio.wait(stopping)
+    if root := chat.agents.get(live.ROOT):
+        returned = [q for q in root.queue if q.note is None]
+        root.queue = [q for q in root.queue if q.note is not None]
+    await _halt(chat, list(chat.agents), note, why)
     hooks.end_chat(chat.id, reason)
+    for row in store.agents(chat.db):
+        if row.parent and not row.persistent and row.released is None:
+            _mark_released(chat, row.name)
     await servers.release(chat.id)
     return returned
 
@@ -128,16 +140,55 @@ def ongoing(chat: live.LiveChat, agent: live.LiveAgent) -> bool:
 # ---- running an agent -------------------------------------------------------------------------------------
 
 
+def _give(chat: live.LiveChat, agent: live.LiveAgent, item: live.Queued) -> None:
+    """Hand an agent a message, or a note of something it started: it wakes for it if it is idle.
+    While it is being stopped a note is only written down."""
+    if item.note and chat.halting[agent.name]:
+        _write(chat, agent, item.note)
+        return
+    agent.queue.append(item)
+    _show_queue(agent)
+    if agent.task is None:
+        _start(chat, agent)
+
+
+def _noted(note: HarnessData) -> live.Queued:
+    text = "\n".join(block.text for block in note.content)
+    return live.Queued(uuid.uuid4().hex, text, note=note)
+
+
+def _write(chat: live.LiveChat, agent: live.LiveAgent, data: EntryData) -> None:
+    """Add to an agent's history outside a turn."""
+    chat.record(agent, store.last_turn(chat.db, agent.name), data)
+
+
 def _start(chat: live.LiveChat, agent: live.LiveAgent) -> None:
     agent.set_state("active")
+    agent.background = agent.queue[0].reply is None
     agent.task = asyncio.create_task(_run(chat, agent))
     # not a `finally` in the task: one cancelled before its first step never runs any of it
     agent.task.add_done_callback(lambda task: _finished(chat, agent, task))
 
 
 async def _run(chat: live.LiveChat, agent: live.LiveAgent) -> None:
-    while agent.queue:
-        await _turn(chat, agent)
+    while agent.queue and not agent.released:
+        agent.caller, agent.background = None, agent.queue[0].reply is None
+        try:
+            ending = await _turn(chat, agent)
+        except Exception:  # the one waiting for it must not wait for ever
+            if agent.name != live.ROOT:
+                _answer(
+                    chat,
+                    agent,
+                    _Ending("", "Protean could not run it: see its log."),
+                )
+            raise
+        if agent.name != live.ROOT:
+            _answer(chat, agent, ending)
+            row = store.agent(chat.db, agent.name)
+            assert row
+            if not row.persistent:
+                await _release(chat, agent.name)
 
 
 def _finished(chat: live.LiveChat, agent: live.LiveAgent, task: asyncio.Task) -> None:
@@ -152,14 +203,118 @@ def _finished(chat: live.LiveChat, agent: live.LiveAgent, task: asyncio.Task) ->
     agent.task = None
     agent.reply = None
     agent.tools.clear()
-    if (
-        agent.queue and not error
-    ):  # sent while it was ending or stopping: the next message
+    # what was sent while it was ending or stopping starts the next turn
+    if agent.queue and not error and not agent.released:
         _start(chat, agent)
         return
-    agent.set_state("idle")
+    agent.set_state("released" if agent.released else "idle")
     if not _hooks(chat, agent).pending:  # else the last hook says it is done
         agent.publish("done")
+    live.rest(chat)
+
+
+def _answer(chat: live.LiveChat, agent: live.LiveAgent, ending: _Ending) -> None:
+    """Give a sub-agent's reply to its parent: as the result of the call that waits for it, else as
+    a note that wakes the parent."""
+    said = subagents.reply_text(
+        ending.text, ending.failed, subagents.running_below(chat, agent.name)
+    )
+    caller, agent.caller = agent.caller, None
+    if caller:
+        _resolve(caller, Outcome(said, "error" if ending.failed else "ok"))
+        return
+    row = store.agent(chat.db, agent.name)
+    assert row and row.parent
+    note = subagents.finished_note(agent.name, said)
+    _give(chat, chat.agent(row.parent), _noted(note))
+
+
+def _resolve(future: asyncio.Future | None, outcome: Outcome) -> None:
+    if future and not future.done():  # the one waiting may itself have been stopped
+        future.set_result(outcome)
+
+
+async def _halt(
+    chat: live.LiveChat, names: list[str], note: str, why: str = "was stopped."
+) -> None:
+    """Stop what these instances are doing and their background commands. What waited to reach
+    them is written down, whoever waits for a reply of theirs is told, and so is a parent among
+    them of what it started in the background (`why`)."""
+    chat.halting.update(names)
+    try:
+        taken: list[tuple[live.LiveAgent, list[live.Queued]]] = []
+        stopping = []
+        background = []  # the instances that owed their parent a reply
+        for name in names:
+            if not (agent := chat.agents.get(name)):
+                continue
+            if name != live.ROOT and agent.task and agent.background:
+                background.append(name)
+            taken.append((agent, agent.queue))
+            agent.queue = []
+            _show_queue(agent)
+            task = agent.task
+            if task and not task.done() and task is not asyncio.current_task():
+                if not task.cancelling():  # once: twice would cut its cleaning up short
+                    agent.note = note
+                    task.cancel()
+                stopping.append(task)
+        if stopping:
+            await asyncio.wait(stopping)
+        for agent, queue in taken:
+            _resolve(agent.caller, NO_REPLY)
+            agent.caller = None
+            for item in queue:
+                _resolve(item.reply, NO_REPLY)
+                if item.note:
+                    _write(chat, agent, item.note)
+                elif agent.name != live.ROOT:  # a parent's message stays in its history
+                    content = [TextBlock(text=item.text)]
+                    _write(
+                        chat,
+                        agent,
+                        UserData(content=content, background=item.background),
+                    )
+        for name in background:
+            row = store.agent(chat.db, name)
+            if row and row.parent in names:
+                _write(chat, chat.agent(row.parent), subagents.lost_note(name, why))
+        killed = [j for j in chat.jobs.values() if j.agent in names and j.running]
+        await asyncio.gather(*(jobs.stop(j) for j in killed))
+        for job in killed:
+            _write(chat, chat.agent(job.agent), subagents.job_note(chat, job, why))
+    finally:
+        chat.halting.subtract(names)
+
+
+async def _release(chat: live.LiveChat, name: str) -> None:
+    """The instance is gone for good, with everything under it; their histories stay."""
+    names = [name, *subagents.descendants(chat.db, name)]
+    await _halt(chat, names, context.PARENT_STOPPED)
+    for each in names:
+        row = store.agent(chat.db, each)
+        assert row
+        if row.released is None:
+            _end_hooks(chat, chat.agent(each))
+            _mark_released(chat, each)
+    await asyncio.gather(*(servers.release_instance(chat.id, n) for n in names))
+
+
+def _mark_released(chat: live.LiveChat, name: str) -> None:
+    store.release(chat.db, name)
+    agent = chat.agent(name)
+    agent.released = True
+    agent.set_state("released")
+
+
+def _job_ended(chat_id: str, job: jobs.Job) -> None:
+    """A command ended by itself: the instance that started it is told, and woken for it."""
+    if job.stopped:
+        return
+    chat = live.load(chat_id)
+    agent = chat.agent(job.agent)
+    if not agent.released:
+        _give(chat, agent, _noted(subagents.job_note(chat, job)))
     live.rest(chat)
 
 
@@ -169,6 +324,19 @@ def _hooks(chat: live.LiveChat, agent: live.LiveAgent) -> hooks.AgentHooks:
         agent.name,
         functools.partial(_record_hook, chat.id, agent.name),
         functools.partial(_hooks_done, chat.id, agent.name),
+    )
+
+
+def _end_hooks(chat: live.LiveChat, agent: live.LiveAgent) -> None:
+    """agentEnd for an instance being released."""
+    try:
+        setup = agent_setup.load(chat.family, agent.template)
+    except AppError, OSError, ValueError:
+        setup = None
+    _hooks(chat, agent).released(
+        setup.hooks if setup else None,
+        store.last_turn(chat.db, agent.name),
+        context.ran(chat.db, agent.name),
     )
 
 
@@ -195,27 +363,54 @@ class _Turn:
     number: int
     setup: agent_setup.Setup
     hooks: hooks.AgentHooks
+    # calls on instances apply in the order the reply made them
+    order: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def record(self, data: EntryData) -> None:
         self.chat.record(self.agent, self.number, data)
 
 
-async def _turn(chat: live.LiveChat, agent: live.LiveAgent) -> None:
+@dataclass(frozen=True)
+class _Ending:
+    """How a turn ended, as the parent of a sub-agent is told."""
+
+    text: str
+    failed: str | None = None
+
+
+def _ending(reply: AssistantData) -> _Ending:
+    texts = [b.text for b in reply.content if isinstance(b, TextBlock)]
+    match reply.stop:
+        case "max_tokens":
+            failed = "its reply was cut off at the output limit."
+        case "refusal":
+            failed = "the provider refused to answer."
+        case "error":
+            failed = reply.error.message if reply.error else "it could not reply."
+        case "interrupted":
+            failed = "it was stopped."
+        case _:
+            failed = None
+    return _Ending("\n".join(texts).strip(), failed)
+
+
+async def _turn(chat: live.LiveChat, agent: live.LiveAgent) -> _Ending:
     number = store.last_turn(chat.db, agent.name) + 1
     agent.set_state("active")
     try:
         setup = agent_setup.load(chat.family, agent.template)
     except (AppError, OSError, ValueError) as exc:  # the turn ends saying why
         _deliver(chat, agent, number)
-        chat.record(agent, number, _cannot_run(exc))
+        reply = _cannot_run(exc)
+        chat.record(agent, number, reply)
         _ended(chat, agent)
-        return
+        return _ending(reply)
     turn = _Turn(chat, agent, number, setup, _hooks(chat, agent))
     turn.hooks.use(setup.hooks, number)
     began = time.monotonic()
     said: str | None = None  # the turn's input, while the turn is going
     try:
-        await turn.hooks.begin(ran_before=context.has_run(chat.db, agent.name))
+        await turn.hooks.begin(ran_before=context.ran(chat.db, agent.name))
         await _prepare(turn)
         said = _deliver(chat, agent, number)
         await turn.hooks.fire(
@@ -226,6 +421,7 @@ async def _turn(chat: live.LiveChat, agent: live.LiveAgent) -> None:
         ended = _turn_end(turn, said, began, REASONS[reply.stop], error)
         said = None
         await turn.hooks.fire("turnEnd", ended)
+        return _ending(reply)
     except asyncio.CancelledError:
         if said is not None:
             turn.record(context.note("interrupted", agent.note))
@@ -248,8 +444,15 @@ async def _prepare(turn: _Turn) -> None:
             running = servers.existing(spec, chat.id, agent.name)
             if running and running.ended:
                 _down(agent, spec.entry.id, "it stopped.")
-    for data in context.before_turn(chat.db, agent.name, turn.setup, served):
+    background = subagents.may_background(chat.db, agent.name)
+    for data in context.before_turn(
+        chat.db, agent.name, turn.setup, served, background
+    ):
         turn.record(data)
+    if not agent.checked:  # once after the chat is opened
+        agent.checked = True
+        for note in subagents.lost(chat, agent.name):
+            turn.record(note)
     _write_notices(turn)
 
 
@@ -296,14 +499,23 @@ async def _steps(turn: _Turn) -> AssistantData:
 
 
 def _deliver(chat: live.LiveChat, agent: live.LiveAgent, turn: int) -> str:
-    """Write the waiting messages; returns their text."""
-    if not agent.queue:
+    """Write what waits; returns its text. A second call that waits for a reply is left for a turn
+    of its own."""
+    taken: list[live.Queued] = []
+    while agent.queue:
+        if reply := agent.queue[0].reply:
+            if agent.caller:
+                break
+            agent.caller, agent.background = reply, False
+        taken.append(agent.queue.pop(0))
+    if not taken:
         return ""
-    waiting, agent.queue = agent.queue, []
-    for message in waiting:
-        chat.record(agent, turn, UserData(content=[TextBlock(text=message.text)]))
+    for item in taken:
+        content = [TextBlock(text=item.text)]
+        data = item.note or UserData(content=content, background=item.background)
+        chat.record(agent, turn, data)
     _show_queue(agent)
-    return "\n\n".join(m.text for m in waiting)
+    return "\n\n".join(item.text for item in taken)
 
 
 def _show_queue(agent: live.LiveAgent) -> None:
@@ -543,7 +755,10 @@ async def _run_calls(turn: _Turn, calls: list[ToolCallBlock]) -> None:
 
 
 def _refusal(
-    call: ToolCallBlock, tool: ToolDef | None, setup: agent_setup.Setup
+    call: ToolCallBlock,
+    tool: ToolDef | None,
+    setup: agent_setup.Setup,
+    background: bool,
 ) -> str | None:
     """Why a call is not run. What the agent may do now counts, not only what it was told."""
     if tool is None:
@@ -552,21 +767,30 @@ def _refusal(
         spec = setup.server(tool.server or "")
         if spec is None or tool.original in (spec.entry.disabled_tools or []):
             return "This tool is turned off for this agent."
-    elif not setup.bash:
+    elif tool.name == "bash" and not setup.bash:
         return "Bash is turned off for this agent."
     if call.invalid_args is not None:
         return f"The arguments were not a JSON object: {call.invalid_args[:500]}"
-    if tool.source == "builtin":
+    if tool.source == "builtin" and tool.name == "bash":
         command = call.args.get("command")
         if not isinstance(command, str) or not command.strip():
             return "bash needs `command`: a non-empty string."
+        asked = call.args.get("background")
+        if asked is not None and not isinstance(asked, bool):
+            return "`background` is true or false."
+        if asked and not background:
+            return (
+                "You cannot run commands in the background: you, and every agent above you, "
+                "would have to be persistent."
+            )
     return None
 
 
 def _hook_tool(tool: ToolDef, setup: agent_setup.Setup) -> dict[str, Any]:
     """A tool as a hook is told of it: an MCP one by the name the family gives it, and its server."""
     if tool.source != "mcp":
-        return {"source": "harness", "name": tool.name}
+        source = "family" if tool.name in builtin_tools.FAMILY else "harness"
+        return {"source": source, "name": tool.name}
     spec = setup.server(tool.server or "")
     aliases = (spec.entry.tool_aliases if spec else None) or {}
     name = aliases.get(tool.original or "", tool.original or tool.name)
@@ -595,7 +819,8 @@ async def _run_call(turn: _Turn, call: ToolCallBlock, tool: ToolDef | None) -> N
     used: dict[str, Any] | None = None  # what preToolUse was told, once it was
     media: list[tuple[str, str, int]] = []
     try:
-        if refused := _refusal(call, tool, turn.setup):
+        background = subagents.may_background(turn.chat.db, agent.name)
+        if refused := _refusal(call, tool, turn.setup, background):
             outcome = Outcome(refused, "error")
         else:
             assert tool
@@ -604,10 +829,21 @@ async def _run_call(turn: _Turn, call: ToolCallBlock, tool: ToolDef | None) -> N
                 "tool": _hook_tool(tool, turn.setup),
                 "input": call.args,
             }
-            await turn.hooks.fire("preToolUse", used)
-            if tool.source == "mcp":
+            if tool.source == "builtin" and tool.name in builtin_tools.FAMILY:
+                async with turn.order:
+                    await turn.hooks.fire("preToolUse", used)
+                    applied, detail = await _apply(turn, call)
+                if isinstance(applied, asyncio.Future):
+                    applied = await applied
+                outcome = replace(applied, detail=detail)
+            elif tool.source == "mcp":
+                await turn.hooks.fire("preToolUse", used)
                 outcome = await _call_server(turn, tool, call.args)
+            elif call.args.get("background"):
+                await turn.hooks.fire("preToolUse", used)
+                outcome = _start_job(turn, call.args["command"])
             else:
+                await turn.hooks.fire("preToolUse", used)
                 running.command = bash.Command(
                     call.args["command"],
                     env=child_env(turn.setup.env),
@@ -616,6 +852,8 @@ async def _run_call(turn: _Turn, call: ToolCallBlock, tool: ToolDef | None) -> N
                     on_output=lambda text: pieces.add("output", text),
                 )
                 outcome = await running.command.run()
+                if running.command.timed_out and background:
+                    outcome = replace(outcome, text=f"{outcome.text}\n{TRY_BACKGROUND}")
     except asyncio.CancelledError:
         if running.command:
             outcome = running.command.stopped()
@@ -624,6 +862,8 @@ async def _run_call(turn: _Turn, call: ToolCallBlock, tool: ToolDef | None) -> N
         if used:
             turn.hooks.later("postToolUse", _used(turn, used, outcome, [], began))
         raise
+    except subagents.Refused as refused:
+        outcome = Outcome(str(refused), "error")
     except Exception:
         log.exception("A call of chat %s could not be run", turn.chat.id)
         outcome = Outcome("Protean could not run the call: see its log.", "error")
@@ -645,6 +885,92 @@ async def _run_call(turn: _Turn, call: ToolCallBlock, tool: ToolDef | None) -> N
         await turn.hooks.fire("mediaEnd", ended)
     if used:
         await turn.hooks.fire("postToolUse", _used(turn, used, outcome, media, began))
+
+
+async def _apply(
+    turn: _Turn, call: ToolCallBlock
+) -> tuple[Outcome | asyncio.Future, dict[str, Any]]:
+    """Do what a call about sub-agents and commands asks, and what its result says it was about.
+    A call that waits for a reply gives the future of its result."""
+    chat, name, args = turn.chat, turn.agent.name, call.args
+    match call.name:
+        case "create" | "resume":
+            make = subagents.create if call.name == "create" else subagents.resume
+            sent = make(chat, name, turn.setup, args)
+            reply = None
+            if not sent.background:
+                reply = asyncio.get_running_loop().create_future()
+            message = live.Queued(
+                uuid.uuid4().hex,
+                sent.text,
+                background=sent.background,
+                reply=reply,
+            )
+            _give(chat, chat.agent(sent.to), message)
+            detail = {"agent": sent.to, "background": sent.background}
+            return (reply or Outcome(sent.said, "ok")), detail
+        case "get_state":
+            said = subagents.state(chat, name, turn.setup, args.get("name"))
+            return Outcome(said, "ok"), {}
+        case "stop":
+            return await _stop_one(turn, args)
+        case _:  # delete
+            row = subagents.mine(chat.db, name, subagents.string(args, "name"))
+            if row.released is not None:
+                raise subagents.Refused(f"“{row.name}” was deleted already.")
+            await _release(chat, row.name)
+            said = "Deleted it and all its background jobs and agents."
+            return Outcome(said, "ok"), {"agent": row.name}
+
+
+async def _stop_one(
+    turn: _Turn, args: dict[str, Any]
+) -> tuple[Outcome, dict[str, Any]]:
+    """`stop`: a background command, or an instance with everything under it."""
+    chat, name = turn.chat, turn.agent.name
+    target = subagents.string(args, "name")
+    delete = subagents.flag(args, "delete", False)
+    if jobs.ID.fullmatch(target):
+        if delete:
+            raise subagents.Refused("`delete` is for instances, not commands.")
+        if target not in subagents.commands(chat, name):
+            raise subagents.Refused(f"You have no background command “{target}”.")
+        job = chat.jobs.get(target)
+        if job and job.running:
+            await jobs.stop(job)
+            return Outcome(f"Stopped {target}.", "ok"), {"job": target}
+        return Outcome("It is not running.", "ok"), {"job": target}
+    row = subagents.mine(chat.db, name, target)
+    if row.released is not None:
+        raise subagents.Refused(f"“{target}” was deleted.")
+    if delete:
+        await _release(chat, target)
+        said = "Deleted it and all its background jobs and agents."
+    else:
+        names = [target, *subagents.descendants(chat.db, target)]
+        working = any(
+            (found := chat.agents.get(n)) and found.task for n in names
+        ) or any(j.agent in names and j.running for j in chat.jobs.values())
+        await _halt(chat, names, context.PARENT_STOPPED)
+        said = "Stopped it, with everything under it." if working else "It was idle."
+    return Outcome(said, "ok"), {"agent": target}
+
+
+def _start_job(turn: _Turn, command: str) -> Outcome:
+    chat = turn.chat
+    job = jobs.start(
+        chat.folder,
+        turn.agent.name,
+        command,
+        child_env(turn.setup.env),
+        functools.partial(_job_ended, chat.id),
+    )
+    chat.jobs[job.id] = job
+    said = (
+        f"Started in the background as {job.id}. Its output goes to {job.log}. "
+        "You are told when it ends."
+    )
+    return Outcome(said, "ok", detail={"job": job.id, "command": command})
 
 
 def _used(
@@ -710,7 +1036,7 @@ def _record_result(
         content.append(MediaBlock.model_validate({"blob": digest, "mime_type": kind}))
         media.append((digest, kind, len(data)))
     duration = round(seconds * 1000)
-    detail: dict[str, Any] = {}
+    detail = dict(outcome.detail)
     if outcome.exit_code is not None:
         detail["exitCode"] = outcome.exit_code
     result = ToolResultData(

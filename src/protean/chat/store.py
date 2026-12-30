@@ -140,6 +140,27 @@ def agents(db: sqlite3.Connection) -> list[Agent]:
     return [Agent.model_validate(dict(row)) for row in rows]
 
 
+def step_end(db: sqlite3.Connection, name: str) -> int:
+    """The last entry of the agent's last completed step, a reply with all its tool results, or
+    0 before its first: a fork gets the history up to there."""
+    end, waiting = 0, set[str]()
+    for found in reversed(list(latest(db, name, ("assistant", "tool_result")))):
+        data = found.data
+        if isinstance(data, AssistantData) and data.stop not in ("error", "refusal"):
+            calls = [b for b in data.content if b.type == "tool_call"]
+            # an interrupted reply's half-made calls never ran
+            waiting = (
+                set() if data.stop == "interrupted" else {b.call_id for b in calls}
+            )
+        elif isinstance(data, ToolResultData) and data.call_id in waiting:
+            waiting.discard(data.call_id)
+        else:
+            continue
+        if not waiting:
+            end = found.seq
+    return end
+
+
 def release(db: sqlite3.Connection, name: str) -> None:
     db.execute(
         "UPDATE agents SET released = ? WHERE name = ? AND released IS NULL",
@@ -207,6 +228,21 @@ def latest(db: sqlite3.Connection, agent: str, types: Sequence[str]) -> Iterator
         [*args, *types],
     )
     return (_entry(row) for row in rows)
+
+
+def own(db: sqlite3.Connection, agent: str, types: Sequence[str]) -> list[Entry]:
+    """The entries of these types the agent wrote itself (not what a fork got from its source),
+    oldest first."""
+    marks = ", ".join("?" for _ in types)
+    rows = db.execute(
+        f"SELECT * FROM entries WHERE agent = ? AND type IN ({marks}) ORDER BY seq",
+        [agent, *types],
+    ).fetchall()
+    return [_entry(row) for row in rows]
+
+
+def last_seq(db: sqlite3.Connection) -> int:
+    return db.execute("SELECT max(seq) FROM entries").fetchone()[0] or 0
 
 
 def context(db: sqlite3.Connection, agent: str) -> Context:

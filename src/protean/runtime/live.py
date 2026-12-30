@@ -1,9 +1,11 @@
 """The chats that are running or being watched, held in memory by the runtime, never by an HTTP
 request: each agent's waiting messages, its task, what it is saying and running right now, and
-whoever is watching. Closing a viewer's stream ends only its viewing."""
+whoever is watching; the chat's background commands. Closing a viewer's stream ends only its
+viewing."""
 
 import asyncio
 import sqlite3
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,7 @@ from protean.family.schemas import read_family
 from protean.providers.generate import Try
 from protean.runtime import hooks
 from protean.runtime.bash import Command
+from protean.runtime.jobs import Job
 from protean.runtime.mcp import servers
 
 ROOT = "root"
@@ -23,10 +26,18 @@ ROOT = "root"
 
 @dataclass(frozen=True)
 class Queued:
-    """A message not delivered yet."""
+    """Something not delivered yet, which wakes its agent: a message to it, or a note that something
+    it started has finished."""
 
     id: str
     text: str
+    note: HarnessData | None = None  # a note, as it is written
+    background: bool | None = (
+        None  # a parent's message: whether its call was in the background
+    )
+    reply: asyncio.Future | None = (
+        None  # who waits for the reply of the turn that reads it
+    )
 
 
 class Viewer:
@@ -68,6 +79,10 @@ class LiveAgent:
         default_factory=set
     )  # MCP servers it was told are not available
     notices: list[HarnessData] = field(default_factory=list)  # to add at the next step
+    caller: asyncio.Future | None = None  # waits for the reply of the turn going on
+    background: bool = False  # the turn going on has no caller waiting for it
+    checked: bool = False  # it was told what did not live to report
+    released: bool = False
 
     def publish(self, event: str, data: Any = None) -> None:
         for viewer in self.viewers:
@@ -87,6 +102,9 @@ class LiveChat:
     db: sqlite3.Connection
     agents: dict[str, LiveAgent] = field(default_factory=dict)
     unloading: asyncio.TimerHandle | None = None
+    jobs: dict[str, Job] = field(default_factory=dict)  # started while it was open
+    opened: int = 0  # the last entry there was when it was opened
+    halting: Counter[str] = field(default_factory=Counter)  # a note wakes none of these
 
     def agent(self, name: str) -> LiveAgent:
         if name not in self.agents:
@@ -94,7 +112,13 @@ class LiveChat:
             if row is None:
                 raise AppError(404, NOT_FOUND, f"This chat has no agent “{name}”.")
             template = None if name == ROOT else row.template
-            self.agents[name] = LiveAgent(name, template)
+            released = row.released is not None
+            self.agents[name] = LiveAgent(
+                name,
+                template,
+                released=released,
+                state="released" if released else "idle",
+            )
         return self.agents[name]
 
     def record(self, agent: LiveAgent, turn: int, data: EntryData) -> None:
@@ -103,8 +127,10 @@ class LiveChat:
 
     @property
     def busy(self) -> bool:
-        return hooks.running(self.id) or any(
-            a.task or a.viewers for a in self.agents.values()
+        return (
+            hooks.running(self.id)
+            or any(a.task or a.viewers for a in self.agents.values())
+            or any(job.running for job in self.jobs.values())
         )
 
 
@@ -137,8 +163,12 @@ def load(chat_id: str) -> LiveChat:
     if found is None:
         raise AppError(404, NOT_FOUND, "There is no chat with that id.")
     folder = chats.folder(found.family, found.id)
+    db = store.open_chat(folder)
+    for row in store.agents(db):  # a temporary one that was cut off never runs again
+        if not row.persistent and row.released is None:
+            store.release(db, row.name)
     chat = _chats[chat_id] = LiveChat(
-        found.id, found.family, folder, store.open_chat(folder)
+        found.id, found.family, folder, db, opened=store.last_seq(db)
     )
     rest(chat)
     return chat

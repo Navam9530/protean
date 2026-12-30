@@ -188,7 +188,7 @@ export function RuntimeTools({ agent }: { agent: Agent }) {
         </div>
         {on ? (
           <div className={`field ${mark(at("bashTimeoutSeconds"))}`}>
-            <label>Bash timeout (seconds) <InfoTip text={tip("How long a command gets to finish before it is stopped.")} /></label>
+            <label>Bash timeout (seconds) <InfoTip text={tip("How long a command gets to finish before it is stopped. Time limits do not apply to background commands. They have no expiry.")} /></label>
             <input className={cls("input", s.bashTimeoutSeconds === undefined)} type="number" min={1} placeholder={String(defaults.bashTimeoutSeconds)} {...timeout} />
             <Issues list={at("bashTimeoutSeconds")} />
           </div>

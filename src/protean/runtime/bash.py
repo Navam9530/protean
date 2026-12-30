@@ -125,8 +125,8 @@ class Command:
                 os.close(out_write)
                 os.close(err_write)
             ends = [
-                _follow(out_read, lambda chunk: self._received(chunk, error=False)),
-                _follow(err_read, lambda chunk: self._received(chunk, error=True)),
+                follow(out_read, lambda chunk: self._received(chunk, error=False)),
+                follow(err_read, lambda chunk: self._received(chunk, error=True)),
             ]
             try:
                 await asyncio.wait_for(proc.wait(), self.timeout)
@@ -195,7 +195,7 @@ class Command:
         return Outcome(said or "(no output)", status, code, media)
 
 
-def _follow(fd: int, take: Callable[[bytes], None]) -> asyncio.Future[None]:
+def follow(fd: int, take: Callable[[bytes], None]) -> asyncio.Future[None]:
     """Hand on what arrives in the pipe; the future is done when its writers have closed it."""
     loop = asyncio.get_running_loop()
     ended = loop.create_future()

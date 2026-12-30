@@ -1,5 +1,5 @@
-"""What is inside an agent of a family: the values of its MCP servers, skills and
-hooks, signing in to a server, listing a server's tools, and showing a folder. Each acts on the
+"""What is inside an agent of a family: the values of its MCP servers, skills and hooks, signing
+in to a server, listing the agent's tools and a server's, and showing a folder. Each acts on the
 current copy of the family: its draft when there is one, else the saved family."""
 
 import contextlib
@@ -10,14 +10,25 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Path, Response
 from fastapi.responses import StreamingResponse
 
-from protean.core.errors import BUSY, INVALID_REQUEST, MCP_FAILED, AppError
+from protean.core.errors import (
+    BUSY,
+    INVALID_REQUEST,
+    MCP_FAILED,
+    NOT_FOUND,
+    AppError,
+)
 from protean.core.patterns import ItemId, Name
 from protean.core.sse import Event, sse_response
+from protean.core.storage import read_json
+from protean.family import settings as settings_store
 from protean.family import values
-from protean.family.folder import current
+from protean.family.folder import agent_dicts, current
 from protean.modules.items import entry
 from protean.modules.items import reveal as folders
 from protean.modules.items.schemas import (
+    BuiltIn,
+    BuiltInParam,
+    BuiltIns,
     Pasted,
     RevealRequest,
     Tool,
@@ -25,7 +36,9 @@ from protean.modules.items.schemas import (
     Value,
     params_of,
 )
-from protean.runtime import family_issues, readiness
+from protean.providers import connections as connections_store
+from protean.providers.adapter import takes
+from protean.runtime import agent_info, builtin_tools, family_issues, readiness
 from protean.runtime.mcp import oauth, signin
 from protean.runtime.mcp.failure import Failure
 
@@ -120,6 +133,44 @@ async def sign_out(name: Name, agent_id: ItemId, mcp_id: ItemId) -> oauth.SignIn
 
 
 # ---- tools and folders
+
+
+@router.get("/agents/{agent_id}/tools", response_model=BuiltIns)
+async def agent_tools(name: Name, agent_id: ItemId) -> BuiltIns:
+    """The tools Protean itself gives the agent, as the family is now. Those of its MCP servers are
+    listed one server at a time."""
+    scope = current(name)
+    doc = read_json(entry.folder_of(scope, name) / "family.json") or {}
+    agent = next((a for a in agent_dicts(doc) if a.get("id") == agent_id), None)
+    if agent is None:
+        raise AppError(404, NOT_FOUND, f"The family has no agent “{agent_id}”.")
+    cfg = settings_store.read(scope, name, agent_id)
+    skills = bool(agent.get("skills"))
+    info = agent_info.resolve(agent_id, cfg, has_skills=skills)
+    sees = frozenset()
+    connected = {c.id for c in connections_store.connections()}
+    if info.connection_id in connected and info.model:
+        sees = takes(connections_store.get(info.connection_id), info.model)
+    found = builtin_tools.possible(
+        sub_agents=bool(agent.get("sub-agents")),
+        shell=agent_info.bash_on(cfg, has_skills=skills),
+        root=(doc.get("agents") or {}).get("id") == agent_id,
+        takes=sees,
+    )
+    tools = [
+        BuiltIn(
+            name=tool["name"],
+            description=tool["description"],
+            params=[
+                BuiltInParam(**p.model_dump(), conditional=p.name in some)
+                for p in params_of(tool["input_schema"])
+            ],
+            conditional=only_some,
+        )
+        for tool, only_some, some in found
+    ]
+    marked = any(t.conditional or any(p.conditional for p in t.params) for t in tools)
+    return BuiltIns(tools=tools, note=builtin_tools.CONDITIONAL if marked else None)
 
 
 @router.post(SERVER + "/tools", response_model=Tools)

@@ -3,8 +3,8 @@ and the default for everything else, from config.py, the catalogue, the family's
 connection marked default. `AgentInfo` is what the editor is told of it.
 
 `issues` says whether this device is ready to run a family: every agent needs a connection and a
-model, a typed model (one the catalogue does not list) its context window too, and every number
-must be in range.
+model, a typed model (one the catalogue does not list) its context window too, one that has tools
+a model that can call them, and every number must be in range.
 """
 
 from protean import config
@@ -130,6 +130,20 @@ def _out_of_range(cfg: AgentConfig) -> list[tuple[str, str]]:
     return found
 
 
+def _has_tools(agent: dict, cfg: AgentConfig) -> bool:
+    return bool(
+        agent.get("mcps")
+        or agent.get("sub-agents")
+        or bash_on(cfg, has_skills=bool(agent.get("skills")))
+    )
+
+
+def _cannot_call(info: AgentInfo) -> bool:
+    """Whether the catalogue says the model in use cannot call tools."""
+    known = catalogue.find(_provider_of(info.connection_id) or "", info.model or "")
+    return known is not None and not known.tools
+
+
 def issues(scope: settings_store.Scope, name: str, family_doc: dict) -> list[Issue]:
     found: list[Issue] = []
     connections = {c.id for c in connections_store.connections()}
@@ -176,6 +190,12 @@ def issues(scope: settings_store.Scope, name: str, family_doc: dict) -> list[Iss
             add(
                 "contextWindow",
                 "This model is not in the catalogue: set its context window by hand.",
+            )
+        if _has_tools(agent, cfg) and _cannot_call(info):
+            add(
+                "model",
+                "This model cannot call tools, and this agent has some (Bash, MCP servers or "
+                "sub-agents): choose another model.",
             )
         for field, message in _out_of_range(cfg):
             add(field, message)

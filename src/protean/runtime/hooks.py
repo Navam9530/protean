@@ -109,6 +109,16 @@ class AgentHooks:
             self.since, self.begun = time.monotonic(), True
             await self.fire("agentStart", {"resumed": self.resumed})
 
+    def released(self, hooks: HookSet | None, turn: int, ran: bool) -> None:
+        """agentEnd for an instance that is gone for good. One not started since Protean was
+        opened, but which ran before that, is told too."""
+        if self.since is not None:
+            self.end("released")
+        elif hooks and ran and not self.begun:
+            self.use(hooks, turn)
+            data = {"resumed": True, "reason": "released", "duration_ms": 0}
+            self.later("agentEnd", data)
+
     def end(self, reason: str) -> None:
         """agentEnd, if it was started."""
         if self.since is None:

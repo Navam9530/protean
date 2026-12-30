@@ -167,6 +167,7 @@ class HarnessData(CamelModel):
     kind: HarnessKind
     content: list[TextBlock]
     listed: Listed | None = None
+    about: str | None = None  # job_done: the job or instance it says the end of
 
 
 class CompactStartData(CamelModel):

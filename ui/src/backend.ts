@@ -118,6 +118,13 @@ export interface ToolsOut { server: string | null; tools: ToolOut[] }
 export const listMcpTools = (name: string, agentId: string, mcpId: string) =>
   api<ToolsOut>(`${item(name, agentId, "mcps", mcpId)}/tools`, "POST");
 
+/** A tool Protean itself gives an agent. `conditional`: only some instances of the agent get it (or the parameter). */
+export interface BuiltInTool extends ToolOut { conditional: boolean; params: (ToolOut["params"][number] & { conditional: boolean })[] }
+export interface BuiltIns { tools: BuiltInTool[]; note: string | null } // `note`: what the conditional ones depend on
+/** Protean's own tools of an agent, from the draft as it is on disk, so the edits come first. */
+export const listAgentTools = (name: string, agentId: string) =>
+  api<BuiltIns>(`/families/${name}/agents/${agentId}/tools`);
+
 /** How many files were stored, and how many the picked folder had left out (see `pickable`). */
 interface Uploaded { files: number; skipped: number; issues: Issue[] } // issues: the draft as it is now
 

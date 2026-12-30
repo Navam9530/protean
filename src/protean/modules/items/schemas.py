@@ -41,6 +41,24 @@ class Tools(CamelModel):
     tools: list[Tool]
 
 
+class BuiltInParam(Param):
+    conditional: bool = False  # only some instances of the agent get it
+
+
+class BuiltIn(CamelModel):
+    name: str
+    description: str = ""
+    params: list[BuiltInParam] = Field(default_factory=list)
+    conditional: bool = False  # only some instances of the agent get it
+
+
+class BuiltIns(CamelModel):
+    """The tools Protean itself gives an agent, for "Reveal tools"."""
+
+    tools: list[BuiltIn]
+    note: str | None = None  # what the marked ones depend on, when some are
+
+
 def _type(schema: Any) -> str | None:
     """A short type for a property of a tool's input schema."""
     if not isinstance(schema, dict):

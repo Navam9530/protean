@@ -1,5 +1,5 @@
 """What Protean adds to an agent's history: the system prompt and tools it starts with, what it
-has (its skills), and that its last turn was cut off."""
+has (its sub-agents and skills), that it is a fork, and that its last turn was cut off."""
 
 import sqlite3
 from xml.sax.saxutils import escape
@@ -16,53 +16,115 @@ from protean.chat.schemas import (
     ToolCallBlock,
     ToolDef,
 )
+from protean.family.schemas import Agent
 from protean.family.skills import SkillInfo
 from protean.runtime import builtin_tools
 from protean.runtime.agent_setup import Setup
 
 STOPPED = "The user stopped you here. Anything unfinished was cut off."
+PARENT_STOPPED = "Your parent stopped you here. Anything unfinished was cut off."
 CLOSED = "Protean closed while you were working: your last turn was cut off."
 CUT_OFF = "Your last turn was cut off before it finished."
+FORKED = (
+    "You are a fork. Sub-agents and background commands from before this point did not come "
+    "with you."
+)
+AGENTS_INTRO = (
+    "You can hand work to these sub-agents with `create`, naming one in `from`:"
+)
 SKILLS_INTRO = (
     "The following skills provide specialized instructions for specific tasks. "
     "Load a skill's file when the task matches its description."
 )
+FINAL_ONLY = (  # to a sub-agent, which would otherwise think it serves the person
+    "Only your final reply is returned to the sender, so put the full answer there."
+)
 
 
-def tools(setup: Setup, served: list[ToolDef]) -> list[ToolDef]:
-    """The tools the agent is given: Bash, and what its MCP servers list (`served`)."""
-    built_in = [ToolDef(**builtin_tools.bash(setup.target.takes))] if setup.bash else []
-    return [*built_in, *served]
+def tools(setup: Setup, served: list[ToolDef], background: bool) -> list[ToolDef]:
+    """The tools the agent is given: Protean's own, and what its MCP servers list (`served`).
+    `background`: it and every agent above it are persistent."""
+    built_in = builtin_tools.given(
+        sub_agents=bool(setup.sub_agents),
+        shell=setup.bash,
+        background=background,
+        takes=setup.target.takes,
+    )
+    return [*(ToolDef(**tool) for tool in built_in), *served]
 
 
 def has_run(db: sqlite3.Connection, agent: str) -> bool:
-    """Whether the agent was ever given its prompt and tools, as its first turn does."""
+    """Whether the agent was ever given its prompt and tools, as its first turn does (a fork has
+    its source's)."""
     prompt = store.prompt_in_use(db, agent)
     return prompt.system is not None or prompt.tools is not None
 
 
+def ran(db: sqlite3.Connection, agent: str) -> bool:
+    """Whether a model ever answered the instance itself."""
+    return any(
+        entry.data and entry.data.model.connection
+        for entry in store.own(db, agent, ("assistant",))
+    )
+
+
 def before_turn(
-    db: sqlite3.Connection, agent: str, setup: Setup, served: list[ToolDef]
+    db: sqlite3.Connection,
+    agent: str,
+    setup: Setup,
+    served: list[ToolDef],
+    background: bool,
 ) -> list[EntryData]:
     """The entries to write before an agent's turn, in order. `served` are its servers' tools,
-    needed for its first turn only."""
+    needed for its first turn only; `background` as for `tools`."""
+    row = store.agent(db, agent)
+    assert row
+    forking = row.forked_from is not None and not any(
+        entry.data and entry.data.kind == "fork"
+        for entry in store.own(db, agent, ("harness",))
+    )
     out: list[EntryData] = []
     if has_run(db, agent):
         offered = store.prompt_in_use(db, agent).tools or []
+        # a persistent fork of a temporary agent may run in the background: its source could not
+        if (
+            forking
+            and background
+            and (setup.sub_agents or setup.bash)
+            and not _offers_background(offered)
+        ):
+            mcp = [t for t in offered if t.source == "mcp"]
+            offered = tools(setup, mcp, background)
+            out.append(SnapshotData(hash=store.add_prompt(db, Prompt(tools=offered))))
     else:  # its first turn
-        offered = tools(setup, served)
+        offered = tools(setup, served, background)
         digest = store.add_prompt(db, Prompt(system=setup.instructions, tools=offered))
         out.append(SnapshotData(hash=digest))
-    if _cut_off(db, agent):
+    if forking:
+        out.append(note("fork", FORKED))
+    elif _cut_off(db, agent):
         out.append(note("interrupted", CUT_OFF))
-    if message := _skills(db, agent, setup, offered):
+    if message := _family(db, agent, setup, offered, sub=row.parent is not None):
         out.append(message)
     return out
 
 
-def note(kind: HarnessKind, text: str, listed: Listed | None = None) -> HarnessData:
+def note(
+    kind: HarnessKind,
+    text: str,
+    listed: Listed | None = None,
+    about: str | None = None,
+) -> HarnessData:
     """A message Protean adds to a history."""
-    return HarnessData(kind=kind, content=[TextBlock(text=text)], listed=listed)
+    content = [TextBlock(text=text)]
+    return HarnessData(kind=kind, content=content, listed=listed, about=about)
+
+
+def _offers_background(offered: list[ToolDef]) -> bool:
+    return any(
+        t.source == "builtin" and "background" in t.input_schema.get("properties", {})
+        for t in offered
+    )
 
 
 def _cut_off(db: sqlite3.Connection, agent: str) -> bool:
@@ -73,20 +135,31 @@ def _cut_off(db: sqlite3.Connection, agent: str) -> bool:
         data = entry.data
         if data is None:
             return False
+        if entry.type == "harness":
+            if data.kind == "interrupted":
+                return False
+            continue  # other notes do not say how the turn ended
         if entry.type == "assistant":
             calls = any(isinstance(b, ToolCallBlock) for b in data.content)
             return data.stop == "tool_use" or (data.stop == "max_tokens" and calls)
-        return not (entry.type == "harness" and data.kind == "interrupted")
+        return True
     return False
 
 
-def _skills(
-    db: sqlite3.Connection, agent: str, setup: Setup, offered: list[ToolDef]
+def _family(
+    db: sqlite3.Connection,
+    agent: str,
+    setup: Setup,
+    offered: list[ToolDef],
+    *,
+    sub: bool,
 ) -> HarnessData | None:
-    """The list of skills, the first time and when it changes. A skill is read with bash, so an
-    agent that was not given it is not told of any."""
-    if not any(tool.name == "bash" for tool in offered):
-        return None
+    """What the agent has, told at first and when it changes: its sub-agents, once it has the
+    tool to create them, and its skills, which it reads with bash. A sub-agent is also told what
+    of its work is returned."""
+    names = {tool.name for tool in offered}
+    agents = setup.sub_agents if "create" in names else ()
+    skills = setup.skills if "bash" in names else []
     told = next(
         (
             entry.data.listed
@@ -95,30 +168,72 @@ def _skills(
         ),
         None,
     )
-    now = [skill.id for skill in setup.skills]
-    listed = Listed(skills=now)
+    listed = Listed(sub_agents=[a.name for a in agents], skills=[s.id for s in skills])
     if told is None:
-        return (
-            note("family", family_text(setup.skills), listed) if setup.skills else None
-        )
-    added = [s for s in setup.skills if s.id not in told.skills]
-    removed = [i for i in told.skills if i not in now]
-    if not added and not removed:
+        if not (agents or skills or sub):
+            return None
+        return note("family", family_text(agents, skills, sub), listed)
+    new_agents = [a for a in agents if a.name not in told.sub_agents]
+    gone_agents = [n for n in told.sub_agents if n not in listed.sub_agents]
+    added = [s for s in skills if s.id not in told.skills]
+    removed = [i for i in told.skills if i not in listed.skills]
+    if not (new_agents or gone_agents or added or removed):
         return None
-    return note("family_changed", changed_text(added, removed), listed)
+    templates = {a.id for a in setup.sub_agents}
+    dead = [
+        a.name
+        for a in store.agents(db)
+        if a.parent == agent and a.released is None and a.template not in templates
+    ]
+    text = changed_text(new_agents, gone_agents, dead, added, removed)
+    return note("family_changed", text, listed)
 
 
-def family_text(skills: list[SkillInfo]) -> str:
-    return f"<family>\n{SKILLS_INTRO}\n{_available(skills)}\n</family>"
+def family_text(agents: tuple[Agent, ...], skills: list[SkillInfo], sub: bool) -> str:
+    lines = ["<family>"]
+    if agents:
+        lines += [AGENTS_INTRO, _agents(agents)]
+    if skills:
+        lines += [SKILLS_INTRO, _available(skills)]
+    if sub:
+        lines.append(FINAL_ONLY)
+    return "\n".join([*lines, "</family>"])
 
 
-def changed_text(added: list[SkillInfo], removed: list[str]) -> str:
+def changed_text(
+    new_agents: list[Agent],
+    gone_agents: list[str],
+    dead: list[str],
+    added: list[SkillInfo],
+    removed: list[str],
+) -> str:
     lines = ["<family_changed>"]
+    if new_agents:
+        lines += ["Sub-agents added:", _agents(new_agents)]
+    if gone_agents:
+        lines.append(f"Sub-agents removed: {', '.join(gone_agents)}.")
+    if dead:
+        lines.append(
+            f"Your instances {', '.join(dead)} can no longer be resumed or forked."
+        )
     if added:
         lines += ["Skills added:", _available(added)]
     if removed:
         lines.append(f"Skills removed: {', '.join(removed)}.")
     lines += ["Everything else works as before.", "</family_changed>"]
+    return "\n".join(lines)
+
+
+def _agents(agents: tuple[Agent, ...] | list[Agent]) -> str:
+    lines = ["<available_agents>"]
+    for agent in agents:
+        lines += [
+            "  <agent>",
+            f"    <name>{_xml(agent.name)}</name>",
+            f"    <description>{_xml(' '.join(agent.description.split()))}</description>",
+            "  </agent>",
+        ]
+    lines.append("</available_agents>")
     return "\n".join(lines)
 
 

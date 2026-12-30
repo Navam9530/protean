@@ -28,11 +28,10 @@ def definitions(
     agent: Agent, bash: bool, listed: Listed, takes: frozenset[str] = frozenset()
 ) -> list[dict]:
     """Every tool `agent` is given; `takes` are the images and documents its model can be sent."""
-    found: list[dict] = []
-    if agent.sub_agents:
-        found += builtin_tools.AGENT_TOOLS
-    if bash:
-        found.append(builtin_tools.bash(takes))
+    # as a persistent instance gets them: the largest set it may be given
+    found = builtin_tools.given(
+        sub_agents=bool(agent.sub_agents), shell=bash, background=True, takes=takes
+    )
     for server in agent.mcps:
         served = mcp_tools.definitions(server, listed.get((agent.id, server.id), []))
         found += [

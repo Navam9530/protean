@@ -106,6 +106,8 @@ TOOL_OUTPUT_CHARS = 30_000  # of one tool result a model is sent: its head and i
 # Running a family (runtime/, modules/chats).
 OUTPUT_LIMIT = 5_000_000  # bytes of one command's output kept: its head and its tail
 MEDIA_LIMIT = 5_000_000  # an image or PDF larger than this is not given to a model
+JOB_LOG_LIMIT = 10_000_000  # bytes of a background command's output kept: its newest
+JOB_LOG_SECONDS = 0.5  # its log gets what was printed this often
 DRAIN_SECONDS = 0.2  # after a command's shell exits, for what is still in the pipes
 SKILL_MD_READ_BYTES = 64_000  # of a SKILL.md, read for its front matter and first line
 TITLE_CHARS = 60  # of a chat's first message, its title

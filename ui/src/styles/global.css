@@ -134,9 +134,11 @@ input, textarea, select { font: inherit; color: var(--text); }
 /* ---------- side panel ---------- */
 .panel { position: relative; width: var(--panel-w, 420px); max-width: 60vw; flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; animation: slide .25s cubic-bezier(.2,.8,.2,1); }
 @keyframes slide { from { transform: translateX(24px); opacity: 0; } }
-.tabs { display: flex; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--border); }
-.tab { background: none; border: 0; padding: 10px 10px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; display: flex; gap: 6px; align-items: center; }
-.tabs-close { margin: 3px 0 3px auto; }
+.tabs { display: flex; padding: 0 8px; border-bottom: 1px solid var(--border); }
+.tabs-list { display: flex; gap: 2px; min-width: 0; margin-bottom: -1px; overflow-x: auto; scrollbar-width: none; }
+.tab { background: none; border: 0; padding: 10px 7px; color: var(--muted); border-bottom: 2px solid transparent; display: flex; gap: 5px; align-items: center; white-space: nowrap; }
+.tabs-actions { display: flex; margin: 3px 0 3px auto; padding-left: 4px; }
+.tabs-actions .btn.icon { width: 27px; }
 .tab:hover { color: var(--text); }
 .tab .count { font-size: 10.5px; background: var(--surface-3); border-radius: 999px; padding: 0 6px; color: var(--muted); }
 .panel-body { flex: 1; overflow: auto; padding: 18px 16px; }
@@ -492,6 +494,16 @@ body.resizing .sidebar { transition: none; } /* the width follows the pointer, i
 .tool-tip .param { margin-top: 4px; }
 .tool-tip .ty { color: var(--muted); }
 .tool-tip .pd { color: var(--muted); margin-left: 8px; }
+
+/* Every tool of an agent */
+.dialog.tools-dialog { width: 520px; max-height: calc(100vh - 48px); display: flex; flex-direction: column; }
+.tools-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tools-head h3 { margin: 0; }
+.tools-body { overflow-y: auto; }
+.tools-body .tools { max-height: none; }
+.tools-body .hint, .tools-body p { margin: 8px 0 0; }
+.tools-body .sect { margin: 16px 0 10px; }
+.tool-name .params { margin-left: 10px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
 
 /* The sidebar's tabs */
 .sb-tab { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; margin-bottom: 2px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); text-align: left; transition: .15s; }
