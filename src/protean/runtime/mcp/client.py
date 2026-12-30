@@ -1,4 +1,5 @@
-"""Starting a family's MCP server, or reaching an external one, to see that it answers.
+"""Starting a family's MCP server, or reaching an external one: to see that it answers (`probe`),
+or to hold a session with it while a chat runs (`session`).
 
 The official SDK speaks the protocol, in both eras: it asks the new way (`server/discover`) first
 and falls back to the `initialize` handshake. Its error messages are thin (a 401 and a 500 read
@@ -92,7 +93,7 @@ def _chain(exc: BaseException | None) -> list[BaseException]:
     return found
 
 
-async def _inspect(client: Client) -> Probed:
+async def inspect(client: Client) -> Probed:
     version = client.protocol_version
     era = "modern" if version in MODERN_PROTOCOL_VERSIONS else "legacy"
     info = client.server_info
@@ -204,7 +205,7 @@ async def _stdio(mcp: McpEntry, folder: Path, env: dict[str, str]) -> Probed:
         try:
             async with asyncio.timeout(config.MCP_START_TIMEOUT):
                 async with _client(stdio_client(params, errlog=errlog), strays) as c:
-                    return await _inspect(c)
+                    return await inspect(c)
         except (Exception, BaseExceptionGroup) as exc:
             if isinstance(_leaf(exc), asyncio.CancelledError):
                 raise
@@ -240,17 +241,19 @@ def _metadata_url(mcp: McpEntry) -> str | None:
     return mcp.oauth.auth_server_metadata_url if mcp.oauth else None
 
 
-async def handshake(
+@contextlib.asynccontextmanager
+async def _http_session(
     url: str,
     headers: dict[str, str],
-    auth: httpx2.Auth | None = None,
-    metadata_url: str | None = None,
-) -> Probed:
-    """Connect to the server at `url` and list its tools. With an `auth` (a sign-in) the requests
-    carry its token, what it asks of the network is checked (see `oauth.request_guard`), the
-    entry's headers go along on what is asked of the server's own address, and the sign-in
-    server's metadata is read at `metadata_url` when there is one (`oauth.metadata_at`)."""
-    timeout = httpx2.Timeout(config.MCP_START_TIMEOUT)
+    auth: httpx2.Auth | None,
+    metadata_url: str | None,
+) -> AsyncGenerator[Client]:
+    """A session with the server at `url`. With an `auth` (a sign-in) the requests carry its
+    token, what it asks of the network is checked (see `oauth.request_guard`), the entry's
+    headers go along on what is asked of the server's own address, and the sign-in server's
+    metadata is read at `metadata_url` when there is one (`oauth.metadata_at`)."""
+    # no read timeout: a tool call may be quiet for long, and each request has its own limit
+    timeout = httpx2.Timeout(config.MCP_START_TIMEOUT, read=None)
     hooks = (
         {
             "request": [oauth.metadata_at(metadata_url), oauth.request_guard(url)],
@@ -260,26 +263,38 @@ async def handshake(
         else {}
     )
     sent = oauth.sending(headers) if auth else None
-    # With an auth, this one connection is steps 3-7 (no token, the 401, the metadata, registering),
-    # then 8-9 and 13-14 through the auth's browser step, and 16 (the token on every request). Or,
-    # when the sign-in is already kept, only R1 (renewing) if the token ended or was rejected.
     try:
-        for again in (True, False):
-            try:
-                async with httpx2.AsyncClient(
-                    headers=headers, timeout=timeout, auth=auth, event_hooks=hooks
-                ) as http:
-                    transport = streamable_http_client(url, http_client=http)
-                    async with _client(transport) as c:
-                        return await _inspect(c)
-            except (Exception, BaseExceptionGroup) as exc:
-                if not oauth.find(exc, oauth.Renewed):
-                    raise
-                if not again:  # a renewed sign-in the server does not take either
-                    raise oauth.NeedsSignIn(None, again=True) from None
+        async with (
+            httpx2.AsyncClient(
+                headers=headers, timeout=timeout, auth=auth, event_hooks=hooks
+            ) as http,
+            _client(streamable_http_client(url, http_client=http)) as c,
+        ):
+            yield c
     finally:
         if sent is not None:
             oauth.stop_sending(sent)
+
+
+async def handshake(
+    url: str,
+    headers: dict[str, str],
+    auth: httpx2.Auth | None = None,
+    metadata_url: str | None = None,
+) -> Probed:
+    """Connect to the server at `url` and list its tools (see `_http_session`)."""
+    # With an auth, this one connection is steps 3-7 (no token, the 401, the metadata, registering),
+    # then 8-9 and 13-14 through the auth's browser step, and 16 (the token on every request). Or,
+    # when the sign-in is already kept, only R1 (renewing) if the token ended or was rejected.
+    for again in (True, False):
+        try:
+            async with _http_session(url, headers, auth, metadata_url) as c:
+                return await inspect(c)
+        except (Exception, BaseExceptionGroup) as exc:
+            if not oauth.find(exc, oauth.Renewed):
+                raise
+            if not again:  # a renewed sign-in the server does not take either
+                raise oauth.NeedsSignIn(None, again=True) from None
     raise AssertionError("unreachable")
 
 
@@ -595,6 +610,98 @@ async def _http(
                 "Protean's control, and was left running."
             )
         return probed
+
+
+# ---- a session held while a chat runs ----------------------------------------------------------------------
+
+
+@contextlib.asynccontextmanager
+async def session(
+    mcp: McpEntry,
+    folder: Path,
+    env: dict[str, str],
+    headers: dict[str, str],
+    auth: httpx2.Auth | None = None,
+) -> AsyncGenerator[tuple[Client, asyncio.Future | None]]:
+    """A session with the server of `mcp` (as `started` gave it), started in `folder` with `env` when
+    Protean runs it, and held while the caller stays. Gives the client, and for a server that
+    Protean runs over http a future that is done when its program ends. Raises `Failure` when it
+    cannot be opened; it must be entered and left in one task."""
+    opened = False
+    if mcp.managed_by == "external":
+        assert mcp.url
+        for again in (True, False):
+            try:
+                async with asyncio.timeout(config.MCP_START_TIMEOUT) as limit:
+                    async with _http_session(
+                        mcp.url, headers, auth, _metadata_url(mcp)
+                    ) as c:
+                        limit.reschedule(None)  # open: what follows is not starting it
+                        opened = True
+                        yield c, None
+                return
+            except (Exception, BaseExceptionGroup) as exc:
+                if opened or isinstance(_leaf(exc), asyncio.CancelledError):
+                    raise
+                if oauth.find(exc, oauth.Renewed):
+                    if again:
+                        continue
+                    exc = oauth.NeedsSignIn(None, again=True)
+                if isinstance(exc, TimeoutError):
+                    message = (
+                        f"No answer from {mcp.url} within {config.MCP_START_TIMEOUT} s."
+                    )
+                    raise Failure("url", message) from None
+                raise _placed(
+                    mcp, await _explain_http(exc, mcp.url, headers, [])
+                ) from None
+        return
+    assert mcp.command
+    gap = await asyncio.to_thread(shell.lookup, [mcp.command], folder, env)
+    if gap:
+        raise Failure("command", gap)
+    if mcp.transport == "stdio":
+        params = StdioServerParameters(
+            command=mcp.command, args=mcp.args or [], env=env, cwd=folder
+        )
+        strays: list[str] = []
+        with tempfile.TemporaryFile("a+") as errlog:
+            try:
+                async with asyncio.timeout(config.MCP_START_TIMEOUT) as limit:
+                    async with _client(
+                        stdio_client(params, errlog=errlog), strays
+                    ) as c:
+                        limit.reschedule(None)
+                        opened = True
+                        yield c, None
+            except (Exception, BaseExceptionGroup) as exc:
+                if opened or isinstance(_leaf(exc), asyncio.CancelledError):
+                    raise
+                errlog.seek(0)
+                tail = errlog.read().splitlines()[-config.STDERR_LINES :]
+                raise _explain_stdio(exc, mcp.command, tail, strays) from None
+        return
+    assert mcp.url
+    async with serving(mcp, folder, env) as (proc, tail, deadline):
+        exited = asyncio.ensure_future(proc.wait())
+        try:
+            async with asyncio.timeout_at(deadline) as limit:
+                async with _http_session(
+                    mcp.url, headers, auth, _metadata_url(mcp)
+                ) as c:
+                    limit.reschedule(None)
+                    opened = True
+                    yield c, exited
+        except (Exception, BaseExceptionGroup) as exc:
+            if opened or isinstance(_leaf(exc), asyncio.CancelledError):
+                raise
+            if isinstance(exc, TimeoutError):
+                raise Failure("port", _no_answer(mcp, proc, tail)) from None
+            raise _placed(
+                mcp, await _explain_http(exc, mcp.url, headers, list(tail))
+            ) from None
+        finally:
+            exited.cancel()
 
 
 # ---- the entry points -------------------------------------------------------------------------------------

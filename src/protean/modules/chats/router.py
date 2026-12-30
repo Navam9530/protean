@@ -19,7 +19,8 @@ from protean.core.errors import CONFLICT, NOT_FOUND, AppError
 from protean.core.patterns import Name
 from protean.modules.chats import view
 from protean.modules.chats.schemas import ChatOut, Message, Returned, Sent, Waiting
-from protean.runtime import bash, live, loop
+from protean.runtime import live, loop
+from protean.runtime.results import media_type
 
 router = APIRouter(tags=["chats"])
 
@@ -86,7 +87,7 @@ async def _watch(chat: live.LiveChat, agent: live.LiveAgent) -> AsyncIterator[by
     try:
         # taken with the viewer already in place and nothing awaited between: every event after
         # this page reaches it, and none twice
-        page, ongoing = view.page(chat, agent), agent.task is not None
+        page, ongoing = view.page(chat, agent), loop.ongoing(chat, agent)
         yield _frame("page", page)
         if not ongoing:
             yield _frame("done", {})
@@ -136,7 +137,7 @@ async def blob(chat_id: ChatId, digest: Digest) -> Response:
         raise AppError(404, NOT_FOUND, "There is no such file.")
     return Response(
         content=data,
-        media_type=bash.media_type(data) or "application/octet-stream",
+        media_type=media_type(data) or "application/octet-stream",
         headers={
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, max-age=31536000, immutable",  # named by its content

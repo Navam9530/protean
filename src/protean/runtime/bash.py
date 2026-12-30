@@ -12,13 +12,11 @@ import shutil
 import tempfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from protean import config
-from protean.providers.adapter import PDF
 from protean.runtime import processes
+from protean.runtime.results import Outcome, attached, media_type
 
 SHELL = shutil.which("bash") or "/bin/sh"
 # The command runs through `eval`, so that its own `exit` still reaches the trap, which notes
@@ -31,21 +29,6 @@ _DATA_URL = re.compile(rb"data:image/(?:png|jpeg|gif|webp);base64,([A-Za-z0-9+/=
 _STDOUT_KEPT = config.MEDIA_LIMIT * 4 // 3 + 100_000  # room for a data address of one
 
 
-def media_type(data: bytes | bytearray) -> str | None:
-    """The image or PDF type the bytes begin like, or None."""
-    if data.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if data.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if data.startswith((b"GIF87a", b"GIF89a")):
-        return "image/gif"
-    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-        return "image/webp"
-    if data.startswith(b"%PDF-"):
-        return PDF
-    return None
-
-
 def _printed_media(stdout: bytes) -> tuple[str, bytes] | None:
     """The image or PDF the output is, when it is nothing else: its bytes, or a data address."""
     if kind := media_type(stdout):
@@ -56,14 +39,6 @@ def _printed_media(stdout: bytes) -> tuple[str, bytes] | None:
             if kind := media_type(data):
                 return kind, data
     return None
-
-
-def _size(count: int) -> str:
-    return (
-        f"{max(1, round(count / 1024))} KB"
-        if count < 1_000_000
-        else f"{count / 1e6:.1f} MB"
-    )
 
 
 class Output:
@@ -97,14 +72,6 @@ class Output:
 
     def last(self, chars: int) -> str:
         return (self.head + self.tail)[-chars:].decode(errors="replace")
-
-
-@dataclass(frozen=True)
-class Outcome:
-    text: str
-    status: Literal["ok", "error", "interrupted"]
-    exit_code: int | None = None
-    media: tuple[str, bytes] | None = None  # its type and bytes
 
 
 class Command:
@@ -202,9 +169,10 @@ class Command:
         return self._outcome(stopped=True)
 
     def _outcome(self, *, stopped: bool = False) -> Outcome:
-        text, media = self.output.text(), None
+        text, media = self.output.text(), ()
         if not stopped and (found := _printed_media(bytes(self.stdout))):
-            text, media = self._media(*found)
+            text, given = attached(*found, self.takes)
+            media = (found,) if given else ()
             if self.errors.size:
                 text = f"{text}\n{self.errors.text()}"
         code = self.exit_code
@@ -225,27 +193,6 @@ class Command:
             notes.append(f"Shell cwd was reset to {home}")
         said = "\n".join(part for part in [text.rstrip("\n"), *notes] if part)
         return Outcome(said or "(no output)", status, code, media)
-
-    def _media(self, kind: str, data: bytes) -> tuple[str, tuple[str, bytes] | None]:
-        """What the result says of an image or PDF, and the file when the model is to get it."""
-        pdf = kind == PDF
-        name = "PDF" if pdf else {"image/webp": "WebP"}.get(kind, kind[6:].upper())
-        what = "a PDF" if pdf else f"a {name} image"
-        if kind not in self.takes:
-            cannot = "read PDFs" if pdf else "view images"
-            return f"This is {what}; you can't {cannot}.", None
-        if len(data) > config.MEDIA_LIMIT:
-            limit = _size(config.MEDIA_LIMIT)
-            return (
-                f"This is {what} of {_size(len(data))}, over {limit}: make it smaller first.",
-                None,
-            )
-        label = (
-            f"PDF attached ({_size(len(data))})"
-            if pdf
-            else f"Image attached ({name}, {_size(len(data))})"
-        )
-        return label, (kind, data)
 
 
 def _follow(fd: int, take: Callable[[bytes], None]) -> asyncio.Future[None]:

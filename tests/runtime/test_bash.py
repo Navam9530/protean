@@ -86,12 +86,13 @@ def test_an_image_or_pdf_alone_is_given_to_a_model_that_takes_it(
 ) -> None:
     (user_home / "dot.png").write_bytes(PNG)
     got = run("cat dot.png")
-    assert got.media == ("image/png", PNG) and got.text == "Image attached (PNG, 1 KB)"
-    assert run("printf 'data:image/png;base64,'; base64 -w0 dot.png").media == (
-        "image/png",
-        PNG,
+    assert (
+        got.media == (("image/png", PNG),) and got.text == "Image attached (PNG, 1 KB)"
     )
-    assert run("printf '%%PDF-1.7 x'").media == ("application/pdf", b"%PDF-1.7 x")
+    assert run("printf 'data:image/png;base64,'; base64 -w0 dot.png").media == (
+        ("image/png", PNG),
+    )
+    assert run("printf '%%PDF-1.7 x'").media == (("application/pdf", b"%PDF-1.7 x"),)
     assert (
         run("cat dot.png", takes=frozenset()).text
         == "This is a PNG image; you can't view images."
@@ -101,7 +102,7 @@ def test_an_image_or_pdf_alone_is_given_to_a_model_that_takes_it(
         == "This is a PDF; you can't read PDFs."
     )
     mixed = run("echo here; cat dot.png")
-    assert mixed.media is None and mixed.text.startswith("here\n")
+    assert not mixed.media and mixed.text.startswith("here\n")
 
 
 def test_an_image_over_the_limit_is_not_attached(
@@ -110,7 +111,7 @@ def test_an_image_over_the_limit_is_not_attached(
     monkeypatch.setattr("protean.config.MEDIA_LIMIT", 10)
     (user_home / "dot.png").write_bytes(PNG)
     got = run("cat dot.png")
-    assert got.media is None and "make it smaller first" in got.text
+    assert not got.media and "make it smaller first" in got.text
 
 
 def test_long_output_keeps_its_head_and_tail(monkeypatch: pytest.MonkeyPatch) -> None:

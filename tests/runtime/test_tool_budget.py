@@ -53,7 +53,7 @@ def test_an_agent_is_given_its_own_tools_and_its_servers(home) -> None:
         "check_job",
         "cancel_job",
         "bash",
-        "mcp__docs__search",
+        "docs__search",
     ]
 
 

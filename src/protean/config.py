@@ -141,6 +141,7 @@ DEFAULT_MCP_SCOPE = "chat"
 NEW_HOOK = {"id": "hook", "event": "turnEnd", "action": ""}
 # Seconds after which a hook is stopped: Claude Code's default for command hooks.
 HOOK_TIMEOUT = 600
+HOOK_ERROR_BYTES = 2000  # of what a hook wrote to stderr, kept: the end of it
 DEFAULT_BUMP = "patch"  # of a saved family that is saved again
 
 # What an agent's runtime settings are until the person changes them (see family/settings.py).

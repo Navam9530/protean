@@ -29,32 +29,39 @@ SKILLS_INTRO = (
 )
 
 
-def tools(setup: Setup) -> list[ToolDef]:
-    """The tools the agent is given."""
-    return [ToolDef(**builtin_tools.bash(setup.target.takes))] if setup.bash else []
+def tools(setup: Setup, served: list[ToolDef]) -> list[ToolDef]:
+    """The tools the agent is given: Bash, and what its MCP servers list (`served`)."""
+    built_in = [ToolDef(**builtin_tools.bash(setup.target.takes))] if setup.bash else []
+    return [*built_in, *served]
 
 
-def before_turn(db: sqlite3.Connection, agent: str, setup: Setup) -> list[EntryData]:
-    """The entries to write before an agent's turn, in order."""
-    out: list[EntryData] = []
+def has_run(db: sqlite3.Connection, agent: str) -> bool:
+    """Whether the agent was ever given its prompt and tools, as its first turn does."""
     prompt = store.prompt_in_use(db, agent)
-    offered = prompt.tools or []
-    if prompt.system is None and prompt.tools is None:  # its first turn
-        offered = tools(setup)
+    return prompt.system is not None or prompt.tools is not None
+
+
+def before_turn(
+    db: sqlite3.Connection, agent: str, setup: Setup, served: list[ToolDef]
+) -> list[EntryData]:
+    """The entries to write before an agent's turn, in order. `served` are its servers' tools,
+    needed for its first turn only."""
+    out: list[EntryData] = []
+    if has_run(db, agent):
+        offered = store.prompt_in_use(db, agent).tools or []
+    else:  # its first turn
+        offered = tools(setup, served)
         digest = store.add_prompt(db, Prompt(system=setup.instructions, tools=offered))
         out.append(SnapshotData(hash=digest))
     if _cut_off(db, agent):
-        out.append(_said("interrupted", CUT_OFF))
+        out.append(note("interrupted", CUT_OFF))
     if message := _skills(db, agent, setup, offered):
         out.append(message)
     return out
 
 
-def interrupted(text: str) -> HarnessData:
-    return _said("interrupted", text)
-
-
-def _said(kind: HarnessKind, text: str, listed: Listed | None = None) -> HarnessData:
+def note(kind: HarnessKind, text: str, listed: Listed | None = None) -> HarnessData:
+    """A message Protean adds to a history."""
     return HarnessData(kind=kind, content=[TextBlock(text=text)], listed=listed)
 
 
@@ -92,13 +99,13 @@ def _skills(
     listed = Listed(skills=now)
     if told is None:
         return (
-            _said("family", family_text(setup.skills), listed) if setup.skills else None
+            note("family", family_text(setup.skills), listed) if setup.skills else None
         )
     added = [s for s in setup.skills if s.id not in told.skills]
     removed = [i for i in told.skills if i not in now]
     if not added and not removed:
         return None
-    return _said("family_changed", changed_text(added, removed), listed)
+    return note("family_changed", changed_text(added, removed), listed)
 
 
 def family_text(skills: list[SkillInfo]) -> str:

@@ -7,100 +7,25 @@ import time
 from pathlib import Path
 
 import pytest
+from chat_fake import FAMILY, calls, entries, kinds, say, says, start, until, watch
 from fastapi.testclient import TestClient
-from helpers import add_default_model, read_stream
 from helpers import family as family_doc
 from provider_fake import Scripted
 
 from protean import config
 from protean.chat import chats, index, store
-from protean.chat.schemas import TextBlock, ToolCallBlock, UserData
+from protean.chat.schemas import TextBlock, UserData
 from protean.providers import connections
 from protean.providers.adapter import (
-    Block,
     Notice,
     ProviderError,
-    Stop,
-    Stopped,
     TextDelta,
     ToolTurn,
     UserTurn,
 )
 from protean.runtime import context, live, loop
 
-FAMILY = "me_crew"
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
-
-
-@pytest.fixture
-def family(client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A saved family with a default model; commands run in a home of the test's own."""
-    home = tmp_path / "user"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    folder = config.FAMILIES_DIR / FAMILY
-    (folder / "prompts").mkdir(parents=True)
-    (folder / "family.json").write_text(json.dumps(family_doc()))
-    (folder / "prompts" / "lead.md").write_text("You lead.\n")
-    add_default_model()
-    return folder
-
-
-@pytest.fixture
-def model(monkeypatch: pytest.MonkeyPatch) -> Scripted:
-    """The model every chat of the test talks to; give it its tries with `model.tries += ...`."""
-    scripted = Scripted()
-    monkeypatch.setattr(loop, "adapter_for", lambda _: scripted)
-    return scripted
-
-
-def says(text: str) -> list:
-    return [TextDelta(0, text), Block(0, TextBlock(text=text)), Stopped("end_turn")]
-
-
-def calls(*commands: str, stop: Stop = "tool_use") -> list:
-    blocks = [
-        Block(i, ToolCallBlock(call_id=f"c{i}", name="bash", args={"command": command}))
-        for i, command in enumerate(commands)
-    ]
-    return [*blocks, Stopped(stop)]
-
-
-def start(client: TestClient, text: str = "do it") -> str:
-    made = client.post(f"/api/families/{FAMILY}/chats", json={"text": text})
-    assert made.status_code == 201, made.text
-    return made.json()["id"]
-
-
-def say(client: TestClient, chat: str, text: str) -> str:
-    sent = client.post(f"/api/chats/{chat}/messages", json={"text": text})
-    assert sent.status_code == 201, sent.text
-    return sent.json()["id"]
-
-
-def watch(client: TestClient, chat: str) -> list:
-    """Every event until the agent has nothing more to do."""
-    with client.stream("GET", f"/api/chats/{chat}/agents/root/events") as response:
-        assert response.status_code == 200
-        return read_stream(response, None)
-
-
-def entries(client: TestClient, chat: str) -> list[dict]:
-    return client.get(f"/api/chats/{chat}/agents/root/entries").json()["entries"]
-
-
-def kinds(found: list[dict]) -> list[str]:
-    return [
-        e["data"].get("kind", e["type"]) if e["type"] == "harness" else e["type"]
-        for e in found
-    ]
-
-
-def until(check, seconds: float = 10) -> None:
-    end = time.monotonic() + seconds
-    while not check():
-        assert time.monotonic() < end, "it did not happen"
-        time.sleep(0.02)
 
 
 def test_a_chat_starts_with_the_prompt_and_tools_and_records_the_reply(

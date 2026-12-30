@@ -12,27 +12,16 @@ from protean.core.errors import INVALID_FAMILY, AppError
 from protean.core.sse import Event
 from protean.family import settings as settings_store
 from protean.family.issue import Issue
-from protean.family.schemas import Agent, Family, McpEntry, walk_agents
+from protean.family.schemas import Agent, Family, walk_agents
 from protean.providers import connections as connections_store
 from protean.providers import token_count
 from protean.providers.adapter import takes
 from protean.runtime import agent_info, builtin_tools
+from protean.runtime.mcp import tools as mcp_tools
 
 Listed = dict[
     tuple[str, str], list
 ]  # (agent, MCP server) -> its tools, as it lists them
-
-
-def _served(server: McpEntry, tool) -> dict:
-    """A server's tool as the model sees it: its name carries the server's id, so that no two
-    can clash."""
-    name = (server.tool_aliases or {}).get(tool.name, tool.name)
-    schema = tool.schema or {}
-    return {
-        "name": f"mcp__{server.id}__{name}",
-        "description": tool.description,
-        "input_schema": {**schema, "type": "object"},
-    }
 
 
 def definitions(
@@ -45,11 +34,10 @@ def definitions(
     if bash:
         found.append(builtin_tools.bash(takes))
     for server in agent.mcps:
-        off = set(server.disabled_tools or [])
+        served = mcp_tools.definitions(server, listed.get((agent.id, server.id), []))
         found += [
-            _served(server, tool)
-            for tool in listed.get((agent.id, server.id), [])
-            if tool.name not in off
+            t.model_dump(include={"name", "description", "input_schema"})
+            for t in served
         ]
     return found
 

@@ -29,8 +29,7 @@ from protean.family.issue import Issue
 from protean.family.schemas import Family, Hook, McpEntry, walk_agents
 from protean.runtime import shell
 from protean.runtime.environment import child_env
-from protean.runtime.mcp import headers as headers_of
-from protean.runtime.mcp import oauth
+from protean.runtime.mcp import launch
 from protean.runtime.mcp.failure import Failure
 
 if TYPE_CHECKING:  # the SDK behind it is half a second of startup: it is imported when a save first needs it
@@ -98,22 +97,10 @@ async def reach(
     tokens) is added to `more`. Raises `Failure`."""
     from protean.runtime.mcp import client as mcp
 
-    env = {
-        n: given.server_env[n] for n in server.server_env or [] if n in given.server_env
-    }
-    for var, value in env.items():
-        if "\0" in value:
-            raise Failure("serverEnv", f"The value of {var} contains a NUL character.")
-    server = mcp.started(server, env)  # now a local server has its address
-    where = folder / "mcps" / agent_id / server.cwd if server.cwd else folder
-    headers = await headers_of.assemble(server, given, folder)
-    more += [v for v in headers.values() if len(v) >= 4]
-    auth = None
-    signing = oauth.target(scope, name, agent_id, server, given)
-    if signing and not headers_of.has_authorization(headers):
-        auth = oauth.auth_for(signing)
-        more += oauth.secrets_of(signing)
-    return await mcp.probe(server, where, child_env(env), headers, auth)
+    ready = await launch.prepare(scope, name, agent_id, server, given, folder, more)
+    return await mcp.probe(
+        ready.entry, ready.folder, ready.env, ready.headers, ready.auth
+    )
 
 
 def masker(secrets: values.Secrets, more: list[str]) -> Callable[[str], str]:

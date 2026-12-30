@@ -10,11 +10,13 @@ from typing import Any
 
 from protean import config
 from protean.chat import chats, index, store
-from protean.chat.schemas import EntryData
+from protean.chat.schemas import EntryData, HarnessData
 from protean.core.errors import NOT_FOUND, AppError
 from protean.family.schemas import read_family
 from protean.providers.generate import Try
+from protean.runtime import hooks
 from protean.runtime.bash import Command
+from protean.runtime.mcp import servers
 
 ROOT = "root"
 
@@ -62,6 +64,10 @@ class LiveAgent:
     tools: dict[str, Running] = field(default_factory=dict)
     viewers: set[Viewer] = field(default_factory=set)
     note: str = ""  # what to tell it if its task is cancelled
+    down: set[str] = field(
+        default_factory=set
+    )  # MCP servers it was told are not available
+    notices: list[HarnessData] = field(default_factory=list)  # to add at the next step
 
     def publish(self, event: str, data: Any = None) -> None:
         for viewer in self.viewers:
@@ -97,7 +103,9 @@ class LiveChat:
 
     @property
     def busy(self) -> bool:
-        return any(a.task or a.viewers for a in self.agents.values())
+        return hooks.running(self.id) or any(
+            a.task or a.viewers for a in self.agents.values()
+        )
 
 
 _chats: dict[str, LiveChat] = {}
@@ -113,6 +121,11 @@ def index_db() -> sqlite3.Connection:
 
 def loaded() -> list[LiveChat]:
     return list(_chats.values())
+
+
+def get(chat_id: str) -> LiveChat | None:
+    """The chat if it is open."""
+    return _chats.get(chat_id)
 
 
 def load(chat_id: str) -> LiveChat:
@@ -159,6 +172,7 @@ def _unload(chat_id: str) -> None:
     if chat and not chat.busy:
         del _chats[chat_id]
         chat.db.close()
+        servers.release_later(chat_id)
 
 
 def close_all() -> None:
