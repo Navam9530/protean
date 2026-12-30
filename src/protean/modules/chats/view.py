@@ -7,7 +7,7 @@ from protean import config
 from protean.chat import store
 from protean.providers.generate import Try
 from protean.providers.history import shorten
-from protean.runtime import live
+from protean.runtime import live, loop
 
 
 def entry(found: store.Entry, *, full: bool = False) -> dict[str, Any]:
@@ -48,6 +48,8 @@ def page(chat: live.LiveChat, agent: live.LiveAgent) -> dict[str, Any]:
         "queued": queued(agent.queue),
         "reply": reply(agent.reply),
         "tools": [running(tool) for tool in agent.tools.values()],
+        "apply": agent.changed,  # "Apply latest" would change what it is told
+        "asked": loop.asked(chat, agent),  # a compaction waits to begin
     }
 
 
@@ -102,6 +104,10 @@ def event(name: str, data: Any) -> dict[str, Any]:
             return {"messages": queued(data)}
         case "state":
             return {"state": data}
+        case "apply":
+            return {"apply": data}
+        case "asked":
+            return {"asked": data}
         case "done":
             return {}
         case _:

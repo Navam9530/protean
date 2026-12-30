@@ -1,5 +1,6 @@
-"""What Protean adds to an agent's history: the system prompt and tools it starts with, what it
-has (its sub-agents and skills), that it is a fork, and that its last turn was cut off."""
+"""What Protean adds to an agent's history: the system prompt and tools it starts with and takes
+anew after a compaction, what it has (its sub-agents and skills), that it is a fork, and that its
+last turn was cut off."""
 
 import sqlite3
 from xml.sax.saxutils import escape
@@ -73,10 +74,12 @@ def before_turn(
     agent: str,
     setup: Setup,
     served: list[ToolDef],
+    listed: list[str],
     background: bool,
 ) -> list[EntryData]:
-    """The entries to write before an agent's turn, in order. `served` are its servers' tools,
-    needed for its first turn only; `background` as for `tools`."""
+    """The entries to write before an agent's turn, in order. `served` are its servers' tools, and
+    `listed` the servers that gave them, needed for its first turn only; `background` as for
+    `tools`."""
     row = store.agent(db, agent)
     assert row
     forking = row.forked_from is not None and not any(
@@ -85,7 +88,8 @@ def before_turn(
     )
     out: list[EntryData] = []
     if has_run(db, agent):
-        offered = store.prompt_in_use(db, agent).tools or []
+        in_use = store.prompt_in_use(db, agent)
+        offered = in_use.tools or []
         # a persistent fork of a temporary agent may run in the background: its source could not
         if (
             forking
@@ -95,11 +99,12 @@ def before_turn(
         ):
             mcp = [t for t in offered if t.source == "mcp"]
             offered = tools(setup, mcp, background)
-            out.append(SnapshotData(hash=store.add_prompt(db, Prompt(tools=offered))))
+            prompt = Prompt(tools=offered, servers=in_use.servers)
+            out.append(SnapshotData(hash=store.add_prompt(db, prompt)))
     else:  # its first turn
         offered = tools(setup, served, background)
-        digest = store.add_prompt(db, Prompt(system=setup.instructions, tools=offered))
-        out.append(SnapshotData(hash=digest))
+        prompt = Prompt(system=setup.instructions, tools=offered, servers=listed)
+        out.append(SnapshotData(hash=store.add_prompt(db, prompt)))
     if forking:
         out.append(note("fork", FORKED))
     elif _cut_off(db, agent):
@@ -107,6 +112,51 @@ def before_turn(
     if message := _family(db, agent, setup, offered, sub=row.parent is not None):
         out.append(message)
     return out
+
+
+def differs(in_use: Prompt, system: str, offered: list[ToolDef]) -> bool:
+    """Whether an agent would be told something else than what it was last sent."""
+    return system != in_use.system or _by_name(offered) != _by_name(in_use.tools or [])
+
+
+def after_compaction(
+    db: sqlite3.Connection,
+    agent: str,
+    setup: Setup,
+    served: list[ToolDef],
+    listed: list[str],
+    background: bool,
+) -> list[EntryData]:
+    """What follows a compaction, before what still runs: the latest prompt and tools, if they
+    changed, and what the agent has, said again. Parameters as for `before_turn`."""
+    row = store.agent(db, agent)
+    assert row
+    in_use = store.prompt_in_use(db, agent)
+    offered = tools(setup, served, background)
+    out: list[EntryData] = []
+    system = setup.instructions if setup.instructions != in_use.system else None
+    new_tools = _by_name(offered) != _by_name(in_use.tools or [])
+    new_servers = set(listed) != set(in_use.servers or [])
+    if system is not None or new_tools or new_servers:
+        prompt = Prompt(system=system)
+        if new_tools or new_servers:
+            prompt = Prompt(system=system, tools=offered, servers=listed)
+        out.append(SnapshotData(hash=store.add_prompt(db, prompt)))
+    if message := family(setup, offered, sub=row.parent is not None):
+        out.append(message)
+    return out
+
+
+def family(setup: Setup, offered: list[ToolDef], *, sub: bool) -> HarnessData | None:
+    """What the agent has, in full: its sub-agents, once it has the tool to create them, its
+    skills, which it reads with bash, and, for a sub-agent, what of its work is returned."""
+    names = {tool.name for tool in offered}
+    agents = setup.sub_agents if "create" in names else ()
+    skills = setup.skills if "bash" in names else []
+    if not (agents or skills or sub):
+        return None
+    listed = Listed(sub_agents=[a.name for a in agents], skills=[s.id for s in skills])
+    return note("family", family_text(agents, skills, sub), listed)
 
 
 def note(
@@ -118,6 +168,10 @@ def note(
     """A message Protean adds to a history."""
     content = [TextBlock(text=text)]
     return HarnessData(kind=kind, content=content, listed=listed, about=about)
+
+
+def _by_name(offered: list[ToolDef]) -> list[ToolDef]:
+    return sorted(offered, key=lambda t: t.name)
 
 
 def _offers_background(offered: list[ToolDef]) -> bool:
@@ -170,9 +224,7 @@ def _family(
     )
     listed = Listed(sub_agents=[a.name for a in agents], skills=[s.id for s in skills])
     if told is None:
-        if not (agents or skills or sub):
-            return None
-        return note("family", family_text(agents, skills, sub), listed)
+        return family(setup, offered, sub=sub)
     new_agents = [a for a in agents if a.name not in told.sub_agents]
     gone_agents = [n for n in told.sub_agents if n not in listed.sub_agents]
     added = [s for s in skills if s.id not in told.skills]

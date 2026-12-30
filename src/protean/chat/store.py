@@ -220,14 +220,51 @@ def last_turn(db: sqlite3.Connection, agent: str) -> int:
 
 
 def latest(db: sqlite3.Connection, agent: str, types: Sequence[str]) -> Iterator[Entry]:
-    """The agent's entries of these types, the newest first."""
+    """The agent's entries of these types, the newest first, without the exchanges of its
+    compactions: what was asked of the summarizer and its replies are not something the agent said
+    or was told."""
+    inside = _compactions(db, agent)
     where, args = _history(db, agent)
     marks = ", ".join("?" for _ in types)
     rows = db.execute(
         f"SELECT * FROM entries WHERE {where} AND type IN ({marks}) ORDER BY seq DESC",
         [*args, *types],
     )
-    return (_entry(row) for row in rows)
+    return (_entry(row) for row in rows if not _summarizing(row, inside))
+
+
+def _compactions(
+    db: sqlite3.Connection, agent: str
+) -> list[tuple[str, int, int | None]]:
+    """Each compaction in the history: who wrote it, its first entry and its last (None while it
+    goes on)."""
+    where, args = _history(db, agent)
+    rows = db.execute(
+        f"SELECT seq, agent, type FROM entries WHERE {where}"
+        " AND type IN ('compact_start', 'compact_end') ORDER BY seq",
+        args,
+    )
+    found: list[tuple[str, int, int | None]] = []
+    started: dict[str, int] = {}
+    for row in rows:
+        if row["type"] == "compact_start":
+            started[row["agent"]] = row["seq"]
+        elif row["agent"] in started:
+            found.append((row["agent"], started.pop(row["agent"]), row["seq"]))
+    return [*found, *((name, seq, None) for name, seq in started.items())]
+
+
+def _summarizing(
+    row: sqlite3.Row, compactions: list[tuple[str, int, int | None]]
+) -> bool:
+    """Whether the row is part of a compaction's exchange with the model. A note that fell inside
+    one (written while it waited to begin) is not, and is sent."""
+    return row["type"] in ("user", "assistant") and any(
+        row["agent"] == name
+        and first <= row["seq"]
+        and (last is None or row["seq"] <= last)
+        for name, first, last in compactions
+    )
 
 
 def own(db: sqlite3.Connection, agent: str, types: Sequence[str]) -> list[Entry]:
@@ -267,25 +304,13 @@ def context(db: sqlite3.Connection, agent: str) -> Context:
         [*args, keep_from],
     ).fetchall()
 
-    closed: set[int] = (
-        set()
-    )  # the compactions that have their end: nothing in them is sent
-    started: dict[str, int] = {}
-    for row in rows:
-        if row["type"] == "compact_start":
-            started[row["agent"]] = row["seq"]
-        elif row["type"] == "compact_end" and row["agent"] in started:
-            first = started.pop(row["agent"])
-            closed.update(
-                r["seq"]
-                for r in rows
-                if r["agent"] == row["agent"] and first <= r["seq"] <= row["seq"]
-            )
+    # a compaction's exchange is sent only while it goes on: it is the summary request
+    closed = [c for c in _compactions(db, agent) if c[2] is not None]
     unsent = {"event", "snapshot", "compact_start", "compact_end"}
     entries = [
         _entry(row)
         for row in rows
-        if row["seq"] not in closed and row["type"] not in unsent
+        if row["type"] not in unsent and not _summarizing(row, closed)
     ]
     # an agent's first snapshot is what it started with; each one after it changed something
     snapshots = db.execute(
@@ -367,7 +392,8 @@ def prompt_in_use(db: sqlite3.Connection, agent: str) -> Prompt:
         kept = prompt(db, entry.hash) if entry else None
         if kept:
             found.system = found.system if found.system is not None else kept.system
-            found.tools = found.tools if found.tools is not None else kept.tools
+            if found.tools is None:
+                found.tools, found.servers = kept.tools, kept.servers
         if found.system is not None and found.tools is not None:
             break
     return found

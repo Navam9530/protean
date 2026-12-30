@@ -89,7 +89,8 @@ def resolve(agent_id: str, cfg: AgentConfig, *, has_skills: bool) -> AgentInfo:
         default_effort=effort,
         efforts=list(config.EFFORTS) if reasons else [],
         compaction_tokens=min(
-            round(window * pct / 100), max(0, window - config.RESERVE_TOKENS)
+            round(window * pct / 100),
+            window - min(config.RESERVE_TOKENS, window // 2),
         )
         if window
         else None,

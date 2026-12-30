@@ -170,8 +170,11 @@ class HarnessData(CamelModel):
     about: str | None = None  # job_done: the job or instance it says the end of
 
 
+CompactReason = Literal["threshold", "overflow", "manual"]
+
+
 class CompactStartData(CamelModel):
-    reason: Literal["threshold", "overflow", "manual"]
+    reason: CompactReason
 
 
 class CompactEndData(CamelModel):
@@ -247,6 +250,7 @@ class Prompt(CamelModel):
 
     system: str | None = None
     tools: list[ToolDef] | None = None
+    servers: list[str] | None = None  # with `tools`: the MCP servers that listed theirs
 
 
 # ---- the rows --------------------------------------------------------------------------------------------

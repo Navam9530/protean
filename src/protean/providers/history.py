@@ -3,6 +3,7 @@
 The stored rows never change. What a request leaves out or rewrites is decided here, the same way
 each time, so the provider's cache still matches:
 
+- After a compaction its summary comes first, after what the agent has.
 - A reply's thinking, and a provider's ids and signatures, go back only to the provider,
   connection and API that sent them.
 - Claude and OpenAI tie thinking to everything before it, so a reply made before the system prompt,
@@ -53,6 +54,7 @@ from protean.providers.adapter import (
 )
 
 NOTICES = ("mcp_down", "mcp_up", "interrupted")  # other harness messages are context
+RESTATED = ("family", "family_changed", "running")  # said again after a compaction
 CALL_ID = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 REFUSED = "[Left out: the provider refused to answer it.]"
 NO_RESULT = "No result: the call was cut off before it finished."
@@ -107,6 +109,15 @@ def build_request(
     entries = list(context.entries)
     head: list[Turn] = []
     if context.summary is not None:  # first what the agent has, then what happened
+        entries = [
+            e
+            for e in entries
+            if not (
+                e.seq < context.compacted
+                and isinstance(e.data, HarnessData)
+                and e.data.kind in RESTATED
+            )
+        ]
         family = next(
             (
                 e
@@ -135,9 +146,31 @@ def build_request(
         system,
         sorted(tools, key=lambda t: t.name),
         [*head, *history.turns(entries)],
-        hashlib.sha256(cache_key.encode()).hexdigest()[:32],
+        _key(cache_key),
         frozenset(without),
     )
+
+
+def text_request(
+    target: Target,
+    system: str,
+    text: str,
+    *,
+    cache_key: str,
+    failed: Sequence[AssistantData] = (),
+) -> Request:
+    """A request of one message and no tools: a summary of a history too big to send as it is."""
+    refused = {
+        d.error.code.removeprefix("rejected_")
+        for d in failed
+        if d.error and d.error.code.startswith("rejected_")
+    }
+    without = frozenset(refused & {"effort", "summary", "thinking"})
+    return Request(target, system, [], [UserTurn([text])], _key(cache_key), without)
+
+
+def _key(cache_key: str) -> str:
+    return hashlib.sha256(cache_key.encode()).hexdigest()[:32]
 
 
 @dataclass

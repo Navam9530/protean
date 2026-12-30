@@ -11,7 +11,7 @@ import json
 import re
 from typing import Any
 
-from protean.chat.schemas import ToolDef
+from protean.chat.schemas import Prompt, ToolDef
 from protean.family.schemas import McpEntry
 from protean.runtime.bash import Output
 from protean.runtime.results import Outcome, attached, media_type
@@ -45,6 +45,26 @@ def definitions(server: McpEntry, tools: list) -> list[ToolDef]:
         for tool in tools
         if tool.name not in off
     ]
+
+
+def listed(prompt: Prompt) -> set[str]:
+    """The servers whose tools are in what an agent was given."""
+    if prompt.servers is not None:
+        return set(prompt.servers)
+    return {t.server for t in prompt.tools or [] if t.source == "mcp" and t.server}
+
+
+def kept(server: McpEntry, offered: list[ToolDef]) -> list[ToolDef]:
+    """What a server listed before, among the tools an agent was given, as they are given now:
+    without those turned off since, and by their names now."""
+    from protean.runtime.mcp.client import Described
+
+    described = [
+        Described(t.original or t.name, t.description, t.input_schema)
+        for t in offered
+        if t.source == "mcp" and t.server == server.id
+    ]
+    return definitions(server, described)
 
 
 def outcome(result: Any, takes: frozenset[str]) -> Outcome:

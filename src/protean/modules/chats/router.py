@@ -1,4 +1,4 @@
-"""Chats: starting one, sending messages, stopping, and watching an agent.
+"""Chats: starting one, sending messages, stopping, compacting, and watching an agent.
 
 Watching is a stream that only the viewer's side ends early: it sends the latest page and then
 what happens, numbered by the entries themselves, and ends with `done` when the agent has nothing
@@ -67,11 +67,22 @@ async def stop_chat(chat_id: ChatId) -> Returned:
     return Returned(queued=[Waiting(id=m.id, text=m.text) for m in returned])
 
 
+@router.post("/chats/{chat_id}/agents/{agent}/compact", status_code=204)
+async def compact(chat_id: ChatId, agent: AgentName) -> Response:
+    """ "Compact now" and "Apply latest": at the agent's next step, or at the start of its next
+    turn."""
+    chat = live.load(chat_id)
+    loop.ask_compaction(chat, chat.agent(agent))
+    return Response(status_code=204)
+
+
 @router.get("/chats/{chat_id}/agents/{agent}/events")
 async def watch_agent(chat_id: ChatId, agent: AgentName) -> StreamingResponse:
     chat = live.load(chat_id)
+    found = chat.agent(agent)
+    await loop.changes(chat, found)  # for the page: "Apply latest"
     return StreamingResponse(
-        _watch(chat, chat.agent(agent)),
+        _watch(chat, found),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

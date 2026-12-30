@@ -108,6 +108,18 @@ OUTPUT_LIMIT = 5_000_000  # bytes of one command's output kept: its head and its
 MEDIA_LIMIT = 5_000_000  # an image or PDF larger than this is not given to a model
 JOB_LOG_LIMIT = 10_000_000  # bytes of a background command's output kept: its newest
 JOB_LOG_SECONDS = 0.5  # its log gets what was printed this often
+KEEP_TOKENS = (
+    20_000  # of the last turns a compaction keeps as they are, and at most a quarter
+)
+# of the window
+IMAGE_TOKENS = (
+    1600  # what an image or PDF is counted as when a request's size is estimated
+)
+TRANSCRIPT_RESULT_CHARS = 2_000  # of each tool result, in a history summarized as text
+UNKNOWN_WINDOW_CHARS = (
+    100_000  # of a history summarized as text, a piece, with no known window
+)
+CHANGES_SECONDS = 5  # for the MCP servers to list their tools, when looking for changes
 DRAIN_SECONDS = 0.2  # after a command's shell exits, for what is still in the pipes
 SKILL_MD_READ_BYTES = 64_000  # of a SKILL.md, read for its front matter and first line
 TITLE_CHARS = 60  # of a chat's first message, its title
@@ -158,7 +170,8 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_EFFORT = "medium"
 DEFAULT_COMPACTION_PCT = 90.0  # of the model's window, capped by RESERVE_TOKENS below
 RESERVE_TOKENS = (
-    16_384  # headroom below the window that compaction never crosses (Pi's own default)
+    16_384  # headroom below the window that compaction never crosses (Pi's own default),
+    # and at most half of a small window
 )
 DEFAULT_BASH = True
 DEFAULT_BASH_TIMEOUT = 120  # seconds; Claude Code's, OpenCode's and FreeHand's default

@@ -428,6 +428,25 @@ def _command_state(
     return said
 
 
+def still_running(
+    chat: live.LiveChat, name: str, setup: agent_setup.Setup
+) -> str | None:
+    """The instance's commands and sub-agents at work, said again after a compaction."""
+    templates = {a.id: a.name for a in setup.sub_agents}
+    lines = [
+        f"- {_command_state(chat, job.id, job.command)}"
+        for job in chat.jobs.values()
+        if job.agent == name and job.running
+    ]
+    lines += [
+        f"- Sub-agent {row.name} ({templates.get(row.template, row.template)}): "
+        f"{_doing(chat, row.name)}"
+        for row in _children(chat.db, name)
+        if (found := chat.agents.get(row.name)) and found.task
+    ]
+    return "\n".join(["<running>", *lines, "</running>"]) if lines else None
+
+
 # ---- what did not live to report ---------------------------------------------------------------------------
 
 

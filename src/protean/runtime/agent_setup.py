@@ -32,6 +32,11 @@ class Setup:
     mcp_timeouts: dict[str, int]  # seconds a tool call gets, where not the default
     hooks: HookSet
     sub_agents: tuple[Agent, ...] = ()
+    window: int | None = None  # the model's context window, in tokens
+    compact_at: int | None = (
+        None  # the size of a request at which its history is compacted
+    )
+    summary_prompt: str = config.BUILTIN_SUMMARY_PROMPT
 
     def server(self, server_id: str) -> servers.Spec | None:
         return next((s for s in self.servers if s.entry.id == server_id), None)
@@ -98,4 +103,7 @@ def load(family: str, template: str | None) -> Setup:
             agent.id, folder, tuple(agent.hooks), held.hooks.get(agent.id, {})
         ),
         sub_agents=tuple(agent.sub_agents),
+        window=info.context_window,
+        compact_at=info.compaction_tokens,
+        summary_prompt=cfg.summarization_prompt or config.BUILTIN_SUMMARY_PROMPT,
     )

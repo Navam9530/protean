@@ -6,6 +6,9 @@ as soon as it is whole.
 A sub-agent runs the same loop in a task of its own. Its last reply goes to its parent: as the
 result of the call that waits for it, otherwise as a note that wakes the parent.
 
+Older history is compacted (see compaction.py) before a request that would reach the threshold,
+when asked, or when one was too large for the model; the latest prompt and tools are taken then.
+
 The family's hooks hear what happens here (see hooks.py), and its MCP servers are used here: their
 tools are listed for an agent's first turn, and one that cannot be used is said to the agent.
 """
@@ -23,6 +26,9 @@ from protean import config
 from protean.chat import database, index, store
 from protean.chat.schemas import (
     AssistantData,
+    CompactEndData,
+    CompactReason,
+    CompactStartData,
     EntryData,
     ErrorInfo,
     HarnessData,
@@ -36,7 +42,7 @@ from protean.chat.schemas import (
     ToolResultData,
     UserData,
 )
-from protean.core.errors import AppError
+from protean.core.errors import CONFLICT, AppError
 from protean.providers.adapter import (
     Block,
     ProviderError,
@@ -52,6 +58,7 @@ from protean.runtime import (
     agent_setup,
     bash,
     builtin_tools,
+    compaction,
     context,
     hooks,
     jobs,
@@ -98,6 +105,79 @@ def unsend(chat: live.LiveChat, message_id: str) -> bool:
     return False
 
 
+def ask_compaction(chat: live.LiveChat, agent: live.LiveAgent) -> None:
+    """ "Compact now" and "Apply latest": done at the agent's next step, or at the start of its
+    next turn, where it is written at once so that it outlives Protean."""
+    if agent.released:
+        raise AppError(409, CONFLICT, "This agent was released: it does not run again.")
+    if not context.has_run(chat.db, agent.name):
+        raise AppError(409, CONFLICT, "There is nothing to compact yet.")
+    if agent.task:
+        agent.compact_asked = True
+        _show_asked(chat, agent)
+    else:
+        _ask_later(chat, agent)
+
+
+def asked(chat: live.LiveChat, agent: live.LiveAgent) -> bool:
+    """Whether a compaction is asked for and not yet begun."""
+    if agent.compact_asked:
+        return True
+    return agent.task is None and compaction.waiting(chat.db, agent.name)
+
+
+def _ask_later(chat: live.LiveChat, agent: live.LiveAgent) -> None:
+    agent.compact_asked = False
+    if not compaction.waiting(chat.db, agent.name):
+        if compaction.unfinished(chat.db, agent.name):  # cut off by Protean closing
+            _write(chat, agent, CompactEndData())
+        _write(chat, agent, CompactStartData(reason="manual"))
+    _show_asked(chat, agent)
+
+
+def _show_asked(chat: live.LiveChat, agent: live.LiveAgent) -> None:
+    agent.publish("asked", asked(chat, agent))
+
+
+async def changes(chat: live.LiveChat, agent: live.LiveAgent) -> None:
+    """Look whether the agent would be told something else than it was last sent ("Apply
+    latest"), without starting any server, and say so when that changed."""
+    found = False
+    if not agent.released and context.has_run(chat.db, agent.name):
+        try:
+            async with asyncio.timeout(config.CHANGES_SECONDS):
+                found = await _differs(chat, agent)
+        except (AppError, OSError, ValueError, TimeoutError) as exc:
+            log.debug("No changes looked for, for %s: %s", agent.name, exc)
+            return
+    if found != agent.changed:
+        agent.changed = found
+        agent.publish("apply", found)
+
+
+async def _differs(chat: live.LiveChat, agent: live.LiveAgent) -> bool:
+    setup = agent_setup.load(chat.family, agent.template)
+    in_use = store.prompt_in_use(chat.db, agent.name)
+    known = mcp_tools.listed(in_use)
+    served: list[ToolDef] = []
+    for spec in setup.servers:
+        if spec.entry.id not in known:
+            return True  # a new one, or one that could not start: applying starts it
+        running = servers.existing(spec, chat.id, agent.name)
+        tools = None
+        if running and not running.ended:
+            try:
+                tools = mcp_tools.definitions(spec.entry, await running.tools())
+            except Exception as exc:  # noqa: BLE001 - what it listed before is kept
+                log.debug("The MCP server %s did not list: %s", spec.entry.id, exc)
+        if tools is None:
+            tools = mcp_tools.kept(spec.entry, in_use.tools or [])
+        served += tools
+    background = subagents.may_background(chat.db, agent.name)
+    offered = context.tools(setup, served, background)
+    return context.differs(in_use, setup.instructions, offered)
+
+
 async def stop(
     chat: live.LiveChat, note: str = context.STOPPED, reason: str = "stopped"
 ) -> list[live.Queued]:
@@ -142,9 +222,9 @@ def ongoing(chat: live.LiveChat, agent: live.LiveAgent) -> bool:
 
 def _give(chat: live.LiveChat, agent: live.LiveAgent, item: live.Queued) -> None:
     """Hand an agent a message, or a note of something it started: it wakes for it if it is idle.
-    While it is being stopped a note is only written down."""
+    While it is being stopped a note is held, and written once it has stopped."""
     if item.note and chat.halting[agent.name]:
-        _write(chat, agent, item.note)
+        agent.held.append(item.note)
         return
     agent.queue.append(item)
     _show_queue(agent)
@@ -208,6 +288,11 @@ def _finished(chat: live.LiveChat, agent: live.LiveAgent, task: asyncio.Task) ->
         _start(chat, agent)
         return
     agent.set_state("released" if agent.released else "idle")
+    if agent.compact_asked:  # asked too late for this turn
+        if agent.released:
+            agent.compact_asked = False
+        else:
+            _ask_later(chat, agent)
     if not _hooks(chat, agent).pending:  # else the last hook says it is done
         agent.publish("done")
     live.rest(chat)
@@ -285,6 +370,11 @@ async def _halt(
             _write(chat, chat.agent(job.agent), subagents.job_note(chat, job, why))
     finally:
         chat.halting.subtract(names)
+        for name in names:  # after what it was doing was closed, a compaction too
+            if (agent := chat.agents.get(name)) and not chat.halting[name]:
+                held, agent.held = agent.held, []
+                for late in held:
+                    _write(chat, agent, late)
 
 
 async def _release(chat: live.LiveChat, name: str) -> None:
@@ -436,17 +526,19 @@ async def _turn(chat: live.LiveChat, agent: live.LiveAgent) -> _Ending:
 async def _prepare(turn: _Turn) -> None:
     """What the history needs before this turn's messages."""
     chat, agent = turn.chat, turn.agent
-    served: list[ToolDef] = []
+    served, listed = [], []
     if not context.has_run(chat.db, agent.name):
-        served = await _served(turn)
+        served, listed = await _served(turn)
     else:
+        # compacted first: what follows is said after the summary
+        await _compact_if_due(turn)
         for spec in turn.setup.servers:
             running = servers.existing(spec, chat.id, agent.name)
             if running and running.ended:
                 _down(agent, spec.entry.id, "it stopped.")
     background = subagents.may_background(chat.db, agent.name)
     for data in context.before_turn(
-        chat.db, agent.name, turn.setup, served, background
+        chat.db, agent.name, turn.setup, served, listed, background
     ):
         turn.record(data)
     if not agent.checked:  # once after the chat is opened
@@ -454,38 +546,156 @@ async def _prepare(turn: _Turn) -> None:
         for note in subagents.lost(chat, agent.name):
             turn.record(note)
     _write_notices(turn)
+    await changes(chat, agent)
 
 
-async def _served(turn: _Turn) -> list[ToolDef]:
-    """The tools of the agent's servers, each started for it; one that cannot be is left out."""
+async def _served(turn: _Turn) -> tuple[list[ToolDef], list[str]]:
+    """The tools of the agent's servers, each started for it, and the servers that gave them; one
+    that cannot be started is left out."""
     if not turn.setup.servers:
-        return []
+        return [], []
     turn.agent.set_state("waiting")
-
-    async def listed(spec: servers.Spec) -> list[ToolDef]:
-        server = servers.server(spec, turn.chat.id, turn.agent.name)
-        try:
-            return mcp_tools.definitions(spec.entry, await server.tools())
-        except Failure as failed:
-            _down(turn.agent, spec.entry.id, failed.message)
-        except Exception as exc:  # one server's surprise must not end the turn
-            log.exception(
-                "The tools of the MCP server %s could not be listed", spec.entry.id
-            )
-            _down(
-                turn.agent, spec.entry.id, server.hide(f"{type(exc).__name__}: {exc}")
-            )
-        return []
-
-    found = await asyncio.gather(*(listed(s) for s in turn.setup.servers))
+    found = await asyncio.gather(*(_list(turn, s) for s in turn.setup.servers))
     turn.agent.set_state("active")
-    return [tool for tools in found for tool in tools]
+    given = list(zip(turn.setup.servers, found, strict=True))
+    return (
+        [tool for _, tools in given if tools is not None for tool in tools],
+        [spec.entry.id for spec, tools in given if tools is not None],
+    )
+
+
+async def _list(turn: _Turn, spec: servers.Spec) -> list[ToolDef] | None:
+    """A server's tools, starting it if need be; None when it cannot."""
+    server = servers.server(spec, turn.chat.id, turn.agent.name)
+    try:
+        found = mcp_tools.definitions(spec.entry, await server.tools())
+    except Failure as failed:
+        _down(turn.agent, spec.entry.id, failed.message)
+    except Exception as exc:  # one server's surprise must not end the turn
+        log.exception(
+            "The tools of the MCP server %s could not be listed", spec.entry.id
+        )
+        _down(turn.agent, spec.entry.id, server.hide(f"{type(exc).__name__}: {exc}"))
+    else:
+        _up(turn.agent, spec.entry.id)
+        return found
+    return None
+
+
+# ---- compaction --------------------------------------------------------------------------------------------
+
+
+async def _compact_if_due(turn: _Turn) -> None:
+    """Compact before the next request if it was asked for or would reach the threshold. One
+    that was asked for while the agent was idle starts here; one that was cut off is closed."""
+    chat, agent = turn.chat, turn.agent
+    if start := compaction.unfinished(chat.db, agent.name):
+        if compaction.waiting(chat.db, agent.name):
+            await _compact(turn, start.data.reason, begun=True)
+            return
+        turn.record(CompactEndData())
+    if agent.compact_asked:
+        await _compact(turn, "manual")
+    elif compaction.due(
+        chat.db, agent.name, turn.setup.compact_at, [q.text for q in agent.queue]
+    ):
+        await _compact(turn, "threshold")
+
+
+async def _compact(turn: _Turn, reason: CompactReason, *, begun: bool = False) -> bool:
+    """Replace the older history with a summary, then take the latest prompt and tools and say
+    again what the agent has and what runs. Returns whether it got a summary."""
+    chat, agent = turn.chat, turn.agent
+    agent.compact_asked = False
+    agent.set_state("active")
+    told = {
+        "reason": "manual" if reason == "manual" else "automatic",
+        "tokens_before": compaction.request_size(chat.db, agent.name),
+    }
+    began = time.monotonic()
+    if not begun:
+        turn.record(CompactStartData(reason=reason))
+    _show_asked(chat, agent)
+
+    def ended(error: str | None) -> dict[str, Any]:
+        return {
+            **told,
+            "tokens_after": compaction.request_size(chat.db, agent.name),
+            "success": error is None,
+            "error": error,
+            "duration_ms": round((time.monotonic() - began) * 1000),
+        }
+
+    try:
+        await turn.hooks.fire("preCompact", told)
+        result, error = await compaction.summarize(
+            chat,
+            agent.name,
+            turn.setup,
+            adapter_for(turn.setup.target),
+            turn.record,
+        )
+    except asyncio.CancelledError:
+        turn.record(CompactEndData())  # closed: the history is as it was
+        turn.hooks.later("postCompact", ended("It was stopped."))
+        raise
+    except Exception:  # a fault of Protean's own: the history stays as it is
+        log.exception(
+            "The history of %s of chat %s was not compacted", agent.name, chat.id
+        )
+        result, error = CompactEndData(), "Protean could not compact it: see its log."
+    turn.record(result)
+    if result.text is not None:
+        await _take_latest(turn)
+        await changes(chat, agent)
+    await turn.hooks.fire("postCompact", ended(error))
+    return result.text is not None
+
+
+async def _take_latest(turn: _Turn) -> None:
+    """After a compaction: the latest prompt and tools, what the agent has, and what still runs."""
+    chat, agent = turn.chat, turn.agent
+    in_use = store.prompt_in_use(chat.db, agent.name)
+    known = mcp_tools.listed(in_use)
+    agent.set_state("waiting")
+
+    async def latest(spec: servers.Spec) -> list[ToolDef] | None:
+        """Asked of a server that runs, or is new; one that does not run keeps its tools."""
+        running = servers.existing(spec, chat.id, agent.name)
+        before = spec.entry.id in known
+        if before and (running is None or running.ended):
+            return mcp_tools.kept(spec.entry, in_use.tools or [])
+        tools = await _list(turn, spec)
+        if tools is None and before:
+            return mcp_tools.kept(spec.entry, in_use.tools or [])
+        return tools
+
+    found = await asyncio.gather(*(latest(s) for s in turn.setup.servers))
+    agent.set_state("active")
+    given = list(zip(turn.setup.servers, found, strict=True))
+    for data in context.after_compaction(
+        chat.db,
+        agent.name,
+        turn.setup,
+        [tool for _, tools in given if tools is not None for tool in tools],
+        [spec.entry.id for spec, tools in given if tools is not None],
+        subagents.may_background(chat.db, agent.name),
+    ):
+        turn.record(data)
+    if running := subagents.still_running(chat, agent.name, turn.setup):
+        turn.record(context.note("running", running))
 
 
 async def _steps(turn: _Turn) -> AssistantData:
     """Replies and their tool calls, until a reply calls none; that one is returned."""
+    retried = False  # this request, after compacting because it was too large
     while True:
         reply = await _reply(turn)
+        too_large = reply.error is not None and reply.error.code == "context_overflow"
+        if too_large and not retried and await _compact(turn, "overflow"):
+            retried = True
+            continue
+        retried = False
         calls = [b for b in reply.content if isinstance(b, ToolCallBlock)]
         if not calls or reply.stop not in ("tool_use", "max_tokens"):
             return reply
@@ -495,6 +705,7 @@ async def _steps(turn: _Turn) -> AssistantData:
             for call in calls:
                 _record_result(turn, call, Outcome(NOT_RUN, "error"), 0)
         _write_notices(turn)
+        await _compact_if_due(turn)
         _deliver(turn.chat, turn.agent, turn.number)
 
 

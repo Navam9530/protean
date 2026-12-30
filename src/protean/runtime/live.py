@@ -83,6 +83,9 @@ class LiveAgent:
     background: bool = False  # the turn going on has no caller waiting for it
     checked: bool = False  # it was told what did not live to report
     released: bool = False
+    held: list[HarnessData] = field(default_factory=list)  # notes while it is stopped
+    compact_asked: bool = False  # "Compact now" while it works: done at its next step
+    changed: bool = False  # it would be told something else now: "Apply latest"
 
     def publish(self, event: str, data: Any = None) -> None:
         for viewer in self.viewers:
